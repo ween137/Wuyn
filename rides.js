@@ -1,5 +1,5 @@
 // عناصر مشتركة بين شاشات الزبون والسائق
-import { esc, statusNames, stName, sizeNames, money, fmtKm, fmtDate, fmtTime, toast, errMsg } from './utils.js';
+import { esc, statusNames, stName, sizeNames, money, fmtKm, fmtDate, fmtTime, toast, errMsg, latin } from './utils.js';
 import { ic } from './icons.js';
 import { createMap } from './map.js';
 import { ensureLeaflet } from './loader.js';
@@ -74,5 +74,17 @@ export function confirmBox(text, yes = 'نعم', no = 'رجوع') {
     const ov = document.createElement('div'); ov.className = 'modal'; document.body.appendChild(ov);
     ov.innerHTML = `<div class="modal-card"><p class="big-p">${esc(text)}</p><button class="btn danger-solid full" id="y">${esc(yes)}</button><button class="btn light full" id="n">${esc(no)}</button></div>`;
     ov.querySelector('#y').onclick = () => { ov.remove(); res(true); }; ov.querySelector('#n').onclick = () => { ov.remove(); res(false); };
+  });
+}
+
+// نافذة إدخال رمز البدء (4 أرقام) يقرؤه السائق من شاشة الزبون
+export function askPin() {
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className = 'modal'; document.body.appendChild(ov);
+    ov.innerHTML = `<div class="modal-card"><p class="big-p">أدخل رمز البدء الظاهر على شاشة الزبون</p><input id="pin" class="pin-input" inputmode="numeric" maxlength="4" dir="ltr" autocomplete="one-time-code" placeholder="••••"><button class="btn full" id="y">تأكيد وبدء الرحلة</button><button class="btn light full" id="n">رجوع</button></div>`;
+    const inp = ov.querySelector('#pin'); inp.focus();
+    inp.oninput = () => { inp.value = latin(inp.value).replace(/\D/g, '').slice(0, 4); };
+    ov.querySelector('#y').onclick = () => { if (inp.value.length !== 4) return; ov.remove(); res(inp.value); };
+    ov.querySelector('#n').onclick = () => { ov.remove(); res(null); };
   });
 }
