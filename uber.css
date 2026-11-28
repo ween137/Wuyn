@@ -150,3 +150,67 @@ body.dark .pl-svc:nth-of-type(1) .pl-svc-i{background:#000;color:#fff}
 .lg-note{display:flex;gap:8px;align-items:flex-start;background:rgba(201,162,74,.14);border:1px solid rgba(201,162,74,.5);border-radius:12px;padding:10px 12px;font-size:13px}
 .lg-contact{margin-top:24px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .legalnote{margin:6px 0 10px;line-height:2}.legalnote .link{display:inline;padding:0;font-size:inherit;text-decoration:underline}
+
+/* ===== v6: أيقونات موحّدة (خط + تعبئة خفيفة للأشكال المغلقة) ===== */
+svg.ic{fill:none}
+svg.ic .f{fill:currentColor;fill-opacity:.15}
+svg.ic .w{fill:var(--paper,#fff)}
+.bottom-nav .on svg.ic .f{fill-opacity:.32}
+.svc-b .ic .w,.pl-svc-i .ic .w{fill:none}
+
+/* ===== العروض والخصومات ===== */
+.ofr{display:flex;flex-direction:column;gap:12px}
+.ofr-sys{display:flex;gap:12px;align-items:center;padding:14px;border-radius:var(--r);background:var(--ink);color:var(--paper)}
+.ofr-sys small{display:block;opacity:.75;margin-top:2px}
+.ofr-card{border-radius:var(--r);overflow:hidden;background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow-s)}
+.ofr-card.lnk{cursor:pointer}.ofr-card.lnk:active{transform:scale(.99)}
+.ofr-card img{display:block;width:100%;max-height:190px;object-fit:cover;background:var(--soft)}
+.ofr-ph{height:96px;display:grid;place-items:center;background:var(--soft);color:var(--accent)}
+.ofr-b{padding:12px 14px}.ofr-b b{font-size:16px}.ofr-b p{margin:4px 0 0;color:var(--muted);font-size:13.5px;line-height:1.6}
+.ofr-go{display:inline-block;margin-top:10px;padding:7px 14px;border-radius:99px;background:var(--ink);color:var(--paper);font-weight:700;font-size:13px}
+
+/* ===== خيار ثلاثي (متور/سيارة/شاحنة) ===== */
+.vehicles.v3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.vehicles.v3 .veh{padding:10px 4px}.vehicles.v3 .veh span{font-size:11px}
+
+/* ===== إعدادات وسهولة ===== */
+html.pl-hc{--line:#8d8d96;--muted:#3a3a40}html.pl-hc body.dark{--muted:#d4d4da;--line:#6b6b74}
+html.pl-bold body{font-weight:600}
+html.pl-bigtap .btn,html.pl-bigtap .fchip,html.pl-bigtap .pl-opt,html.pl-bigtap .bottom-nav button{min-height:54px}
+.pl-st{font-weight:700}.pl-st.ok{color:var(--ok)}.pl-st.bad{color:var(--bad)}
+
+/* ===== شريط الإعلان العام + الصيانة ===== */
+.wn-notice{position:fixed;top:0;left:0;right:0;z-index:9000;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:9px 14px;background:var(--accent);color:#fff;font-size:13.5px;font-weight:700;padding-top:calc(9px + env(safe-area-inset-top))}
+.wn-notice.warn{background:#b45309}.wn-notice button{background:none;border:0;color:#fff;font-size:22px;line-height:1}
+.wn-maint{position:fixed;inset:0;z-index:9500;background:var(--paper,#fff);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:30px}
+.wn-maint b{font-size:20px}.wn-maint p{color:var(--muted);max-width:320px;line-height:1.7}
+
+/* ===== محرّر الأدمن ===== */
+.wn-ed{z-index:9100}
+.ed-tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--paper);border-bottom:1px solid var(--line);scrollbar-width:none}
+.ed-tabs button{flex:none;display:flex;gap:5px;align-items:center;padding:8px 12px;border-radius:99px;border:1px solid var(--line);background:var(--soft);color:var(--ink);font:inherit;font-size:13px;font-weight:700}
+.ed-tabs button.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.ed-body{padding-bottom:90px}
+.ed-bar{position:sticky;bottom:0;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--paper);border-top:1px solid var(--line)}
+.ed-bar .btn{flex:1}.ed-bar .btn:last-child{flex:2}
+.ed-row,.ed-tr{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.ed-tr{flex-direction:row;align-items:center}.ed-tr input{flex:1;min-width:0}
+.ed-h{display:flex;align-items:center;gap:8px}.ed-h b{flex:1}
+.ed-mv button{background:var(--soft);border:1px solid var(--line);border-radius:8px;width:30px;height:30px;color:var(--ink)}
+.ed-mv button[data-up] svg{transform:rotate(90deg)}.ed-mv button[data-dn] svg{transform:rotate(-90deg)}
+.ed-f{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.ed-lg{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.pl-hint{margin:6px 4px 10px;color:var(--muted);font-size:13px;line-height:1.6}
+.wn-ed textarea,.wn-ed input:not([type=checkbox]):not([type=color]):not([type=range]){width:100%;box-sizing:border-box}
+.tool-card{display:flex;gap:12px;align-items:center;width:100%;text-align:right;padding:14px;margin-bottom:10px;border-radius:var(--r);border:1px solid var(--line);background:var(--paper);color:var(--ink);font:inherit}
+.tool-card small{display:block;color:var(--muted);margin-top:2px;font-size:12.5px}
+.wn-ed input:not([type=checkbox]):not([type=color]):not([type=range]),.wn-ed textarea{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--soft);color:var(--ink);font:inherit;font-size:14px}
+.wn-ed label>span{display:block;font-size:12.5px;color:var(--muted);margin:0 2px 4px}
+.wn-ed .pl-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wn-ed .pl-card{padding:12px}.wn-ed .pl-card>b{display:block;margin-bottom:6px}
+.wn-ed .pl-seg{margin-top:8px}
+
+/* شريط العروض يظهر في الرئيسية فقط */
+.body:has(.pane[data-pane=home].hidden) .pl-ad{display:none}
+/* الشريط العام لا يغطي رأس التطبيق */
+body:has(.wn-notice) .shell{padding-top:var(--wn-nh,38px);box-sizing:border-box}

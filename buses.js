@@ -202,7 +202,7 @@ function openTrip(trip, done) {
 }
 function bookOk(L, r, trip, done) {
   const text = `تأكيد حجز باص عبر تطبيق وين؟\n${trip.company_name}\n${trip.origin} ← ${trip.destination}\n${dFmt(trip.depart_at)} ${tFmt(trip.depart_at)}\nالمقاعد: ${r.seats.join(' - ')}\nرقم الحجز: ${r.id}`;
-  L.body.innerHTML = `<div class="cg-ok"><div class="cg-check">${ic('check', 46)}</div><h2>تم تأكيد حجزك ✅</h2><p class="muted">${esc(trip.origin)} ← ${esc(trip.destination)} · ${dFmt(trip.depart_at)} ${tFmt(trip.depart_at)}</p>
+  L.body.innerHTML = `<div class="cg-ok"><div class="cg-check">${ic('check', 46)}</div><h2>تم تأكيد حجزك</h2><p class="muted">${esc(trip.origin)} ← ${esc(trip.destination)} · ${dFmt(trip.depart_at)} ${tFmt(trip.depart_at)}</p>
     <div class="cg-pin big"><small>رقم الحجز</small><b dir="ltr">${r.id}</b><small>مقاعدك: ${r.seats.join(' - ')}</small></div>
     <div class="cg-sum" style="grid-template-columns:1fr 1fr"><div><b>${r.seats.length}</b><small>مقعد</small></div><div><b>${num(r.total)}</b><small>ل.س تُدفع عند الصعود</small></div></div>
     <a class="btn full" target="_blank" rel="noopener" href="${waLink(text)}">${ic('share', 18)} مشاركة التذكرة</a><button class="btn light full" id="mine">حجوزاتي</button><button class="btn light full" id="back">رجوع للرحلات</button></div>`;

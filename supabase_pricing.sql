@@ -2,7 +2,7 @@
 -- supabase_pricing.sql — تحكم الإدارة بأسعار كل خدمة (idempotent)
 -- يُشغَّل بعد supabase_upgrade.sql (يعيد تعريف send_quote بنفس توقيعها الجديد).
 -- الافتراضي لا يغيّر السلوك: كل الخدمات «مزايدة» بلا حد أدنى/أقصى حتى تضبطها من لوحة الإدارة.
---   الخدمات: taxi (تكسي) · delivery_motor (توصيل متور) · delivery_car (توصيل سيارة)
+--   الخدمات: taxi (تكسي) · delivery_motor (توصيل متور) · delivery_car (توصيل سيارة) · delivery_truck (نقل بالشاحنة)
 --   mode = bid  : السائق يضع سعره ضمن [min,max] إن وُجدا
 --   mode = fixed: السعر = base + per_km × المسافة (تقريب للأعلى لأقرب price_round)، والسائق لا يستطيع تغييره
 --   الشحن والباصات: أسعار الرحلات المفتوحة تُعدَّل بالجملة أو لكل رحلة (الحجوزات السابقة لا تتغيّر)
@@ -24,7 +24,7 @@ create index if not exists price_log_created_idx on public.price_log (created_at
 insert into public.settings(key, value)
 select v.k, v.v from (
   select 'price_' || s || '_' || f as k, case f when 'mode' then 'bid' else '0' end as v
-    from unnest(array['taxi', 'delivery_motor', 'delivery_car']) s, unnest(array['mode', 'min', 'max', 'base', 'per_km']) f
+    from unnest(array['taxi', 'delivery_motor', 'delivery_car', 'delivery_truck']) s, unnest(array['mode', 'min', 'max', 'base', 'per_km']) f
   union all select 'price_round', '500'
   union all select 'price_road_factor', '1.3'
 ) v
@@ -80,7 +80,7 @@ begin
     raise exception 'الطلب لم يعد متاحاً';
   end if;
 
-  v_service := case when r.kind = 'delivery' then case when r.vehicle_type = 'motor' then 'delivery_motor' else 'delivery_car' end else 'taxi' end;
+  v_service := case when r.kind = 'delivery' then case r.vehicle_type when 'motor' then 'delivery_motor' when 'truck' then 'delivery_truck' else 'delivery_car' end else 'taxi' end;
   v_km := private.hav(r.pickup_lat, r.pickup_lng, r.dropoff_lat, r.dropoff_lng) / 1000.0 * private.sn('price_road_factor', 1.3);
   if private.ss('price_' || v_service || '_mode', 'bid') = 'fixed' then
     v_fare := private.fare_for(v_service, v_km);
@@ -109,14 +109,14 @@ begin
   if not public.is_admin() then raise exception 'غير مصرّح'; end if;
   if jsonb_typeof(p) <> 'object' then raise exception 'بيانات غير صحيحة'; end if;
   for k, v in select key, value #>> '{}' from jsonb_each(p) loop
-    if k ~ '^price_(taxi|delivery_motor|delivery_car)_mode$' then
+    if k ~ '^price_(taxi|delivery_motor|delivery_car|delivery_truck)_mode$' then
       if v not in ('bid', 'fixed') then raise exception 'وضع غير صحيح: %', k; end if;
-    elsif k ~ '^price_(taxi|delivery_motor|delivery_car)_(min|max|base|per_km)$' or k in ('price_round', 'price_road_factor') then
+    elsif k ~ '^price_(taxi|delivery_motor|delivery_car|delivery_truck)_(min|max|base|per_km)$' or k in ('price_round', 'price_road_factor') then
       if v !~ '^[0-9]{1,9}(\.[0-9]{1,3})?$' then raise exception 'قيمة غير صحيحة: %', k; end if;
     else raise exception 'مفتاح غير مسموح: %', k; end if;
     insert into public.settings(key, value) values (k, v) on conflict (key) do update set value = excluded.value;
   end loop;
-  foreach s in array array['taxi', 'delivery_motor', 'delivery_car'] loop
+  foreach s in array array['taxi', 'delivery_motor', 'delivery_car', 'delivery_truck'] loop
     if private.sn('price_' || s || '_max', 0) > 0 and private.sn('price_' || s || '_min', 0) > private.sn('price_' || s || '_max', 0) then
       raise exception 'الحد الأدنى أكبر من الأقصى في %', s;
     end if;
@@ -131,9 +131,9 @@ declare f numeric; s text; fld text; step numeric := greatest(private.sn('price_
 begin
   if not public.is_admin() then raise exception 'غير مصرّح'; end if;
   if p_pct is null or p_pct < -90 or p_pct > 300 then raise exception 'النسبة بين -90 و 300'; end if;
-  if p_scope not in ('all', 'taxi', 'delivery_motor', 'delivery_car', 'cargo', 'bus') then raise exception 'نطاق غير صحيح'; end if;
+  if p_scope not in ('all', 'taxi', 'delivery_motor', 'delivery_car', 'delivery_truck', 'cargo', 'bus') then raise exception 'نطاق غير صحيح'; end if;
   f := 1 + p_pct / 100.0;
-  foreach s in array array['taxi', 'delivery_motor', 'delivery_car'] loop
+  foreach s in array array['taxi', 'delivery_motor', 'delivery_car', 'delivery_truck'] loop
     continue when p_scope not in ('all', s);
     foreach fld in array array['min', 'max', 'base', 'per_km'] loop
       update public.settings set value = private.rnd(value::numeric * f, case when fld = 'per_km' then 10 else step end)::text

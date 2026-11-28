@@ -1,11 +1,12 @@
-import { esc, toast, money, fmtKm, fmtTime, errMsg, hav, roleNames, toggleTheme, statusNames, vehicleNames, stName, beep, notify } from './utils.js';
+import { esc, toast, money, fmtKm, fmtTime, errMsg, hav, roleNames, toggleTheme, statusNames, vehicleNames, stName, beep, notify, pref } from './utils.js';
 import { ic, pinSvg } from './icons.js';
 import { createMap, YABROUD } from './map.js';
 import { buildShell } from './shell.js';
 import { stepper, optChips, stars, rideRow, openRoute, rateSheet, confirmBox, OPT_LABELS } from './rides.js';
 import { openChat, watchMessages, chatOpen, renderInbox, watchInbox } from './chat.js';
 import { ensureLeaflet } from './loader.js';
-import { taxiCard, openDirectory, dirPage } from './directory.js';
+import { taxiCard } from './directory.js';
+import { renderOffers } from './offers.js';
 import { push as navPush, release as navRelease } from './nav.js';
 import { extrasHtml, handleExtra } from './help.js';
 import { deviceId, livePos, registerDevice } from './device.js';
@@ -21,17 +22,17 @@ const etaMin = m => Math.max(1, Math.round(m / 420)); // ~25 كم/س داخل ا
 export function mountCustomer({ app, db, user, profile, logout }) {
   const S = { kind: 'taxi', item: '', dveh: 'motor', size: 'small', filter: 'all', ride: null, mode: 'idle', step: 'pickup', pickup: null, dropoff: null, ptxt: '', dtxt: '', veh: 'economy', pax: 1, opts: {}, notes: '',
     quotes: [], contact: null, live: null, verified: null, guard: 'ok', pin: null, me: null, unread: 0, rating: false, taxis: [], dir: [], sel: null, lastHtml: '', gone: false };
-  const dismissed = new Set(); const timers = []; const chans = []; const unsubs = []; let dirCtl = null; let unwatch = null, map = null, home = null, sheet = null, shell, busyRide = false, taxiAt = 0;
+  const dismissed = new Set(); const timers = []; const chans = []; const unsubs = []; let unwatch = null, map = null, home = null, sheet = null, shell, busyRide = false, taxiAt = 0;
   const rpc = async (n, a) => { const { data, error } = await db.rpc(n, a); if (error) throw error; return data; };
   const $ = s => home?.querySelector(s);
 
   /* ---------- الهيكل ---------- */
   shell = buildShell(app, {
     subtitle: 'زبون · ' + (profile.full_name || ''), start: 'home',
-    tabs: [['home', 'الرئيسية', 'home'], ['dir', 'الدليل', 'users'], ['msgs', 'الرسائل', 'chat'], ['orders', 'رحلاتي', 'list'], ['account', 'حسابي', 'user']],
+    tabs: [['home', 'الرئيسية', 'home'], ['offers', 'العروض', 'percent'], ['msgs', 'الرسائل', 'chat'], ['orders', 'رحلاتي', 'list'], ['account', 'حسابي', 'user']],
     onShow: (id, pane, first) => {
       if (id === 'home') { if (first) initHome(pane); else map?.fix(); }
-      else if (id === 'dir') renderDir(pane);
+      else if (id === 'offers') renderOffers(pane, { db });
       else if (id === 'msgs') renderInbox(pane, { db, user, role: 'customer', onChange: n => shell?.dot('msgs', n > 0) });
       else if (id === 'orders') renderOrders(pane);
       else renderAccount(pane);
@@ -52,7 +53,9 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     pane.addEventListener('click', onClick); pane.addEventListener('input', onInput);
     locate(true);
     chans.push(db.channel('c-rides-' + user.id).on('postgres_changes', { event: '*', schema: 'public', table: 'rides', filter: 'customer_id=eq.' + user.id }, () => tick()).subscribe());
-    timers.push(setInterval(() => { if (!document.hidden) tick(); }, 4000));
+    /* الأحداث الفورية (realtime) هي الأساس؛ الاستطلاع احتياطي: سريع أثناء الطلب النشط وبطيء عند الخمول (يخفف الحمل على الخادم) */
+    let beat = 0; timers.push(setInterval(() => { if (document.hidden) return; beat++; const every = S.ride ? 2 : (pref('lite') === '1' ? 15 : 8); if (beat % every === 0) tick(); }, 2000));
+    window.wnTab = id => shell?.show(id); window.addEventListener('wn-config', onCfg);
     unsubs.push(watchInbox(db, user.id, m => { if (!chatOpen) { beep(); notify('رسالة جديدة', (m?.body || '').startsWith('📍') ? '📍 موقع' : (m?.body || ''), 'msg'); shell?.dot('msgs', true); } }));
     db.rpc('chat_inbox').then(({ data }) => shell?.dot('msgs', (data || []).some(x => x.unread > 0)));
     registerDevice(db).then(st => { S.guard = st; draw(true); });
@@ -60,12 +63,6 @@ export function mountCustomer({ app, db, user, profile, logout }) {
   }
 
   async function fetchDir() { const c = S.me || map?.center() || YABROUD; S.dir = await rpc('directory_v2', { p_lat: c[0], p_lng: c[1] }) || []; S.taxis = S.dir.filter(t => t.state === 'live' && t.lat != null); if (S.sel) S.sel = S.dir.find(t => t.k === S.sel.k) || null; }
-  async function renderDir(pane) {
-    if (!dirCtl) pane.innerHTML = '<div class="page"><h2 class="ph">المكاتب والسائقون</h2><div class="spin mid"></div></div>';
-    try { await fetchDir(); } catch (e) { if (!dirCtl) { pane.innerHTML = `<div class="page"><p class="center">${esc(errMsg(e))}</p></div>`; return; } }
-    if (dirCtl) dirCtl.refresh(S.dir); else dirCtl = dirPage(pane, S.dir, { onPick: t => { S.sel = t; shell.show('home'); if (t.state === 'live' && t.lat != null) map?.flyTo([t.lat, t.lng], 16); draw(true); } });
-  }
-
   function locate(initial) {
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(p => {
@@ -115,6 +112,7 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     } catch (e) { console.error(e); } finally { busyRide = false; }
   }
   const tick = () => refresh();
+  function onCfg() { if (home && S.mode === 'idle' && !S.ride) draw(true); }
   function setupRide() {
     const r = S.ride; unwatch?.(); unwatch = null;
     if (!r || !ACTIVE.includes(r.status)) return;
@@ -170,13 +168,12 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     if (S.mode === 'compose') return composeHtml();
     if (S.sel) return `<div class="handle"></div>${taxiCard(S.sel)}`;
     const live = k => S.taxis.filter(t => k === 'all' || t.role === k).length, n = live('all');
-    const F = [['all', 'الكل'], ['driver', 'سيارات'], ['motor', 'متورات'], ['office', 'مكاتب']];
+    const F = [['all', 'الكل'], ['driver', 'سيارات'], ['motor', 'متورات'], ['truck', 'شاحنات'], ['office', 'مكاتب']];
     const hub = window.plHubHtml ? window.plHubHtml() : '';
     return `<div class="handle"></div>${hub}<div class="svc${hub ? ' pl-hidden' : ''}"><button class="svc-b" data-act="start" data-kind="taxi">${ic('car', 30)}<b>اطلب سيارة</b><small>تنقّل داخل يبرود</small></button><button class="svc-b alt" data-act="start" data-kind="delivery">${ic('box', 30)}<b>توصيل طلب</b><small>متور أو سيارة</small></button></div>
       ${recents().length ? `<div class="recent">${recents().map((x, i) => `<button data-act="recent" data-i="${i}">${ic('history', 14)} ${esc(x.t)}</button>`).join('')}</div>` : ''}
       <div class="filt">${F.map(([k, l]) => `<button class="fchip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l} <em>${live(k)}</em></button>`).join('')}</div>
-      <p class="avail">${n ? `<i class="live-dot"></i> ${n} ${n === 1 ? 'متاح الآن' : 'متاحون الآن'} على الخريطة` : 'لا أحد ظاهر على الخريطة الآن. جرّب بعد قليل أو افتح القائمة.'}</p>
-      <button class="dirbtn" data-act="dir">${ic('users', 18)} كل المكاتب والسائقين والمتورات (${S.dir.length})</button>`;
+      <p class="avail">${n ? `<i class="live-dot"></i> ${n} ${n === 1 ? 'متاح الآن' : 'متاحون الآن'} على الخريطة` : 'لا أحد ظاهر على الخريطة الآن. جرّب بعد قليل أو افتح القائمة.'}</p>`;
   }
   function composeHtml() {
     if (S.kind === 'delivery') return deliveryHtml();
@@ -202,12 +199,12 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       <input id="item" class="notes" maxlength="150" placeholder="ماذا تريد توصيله؟ (مثال: أكياس خضار، دواء، مفاتيح)" value="${esc(S.item)}">
       <div class="routebox"><div>${ic('pin', 16)}<input id="ptxt" maxlength="120" value="${esc(S.ptxt)}" placeholder="مكان الاستلام (محل، عنوان)"><button class="mini" data-act="repick" data-step="pickup">${ic('target', 16)}</button></div>
       <div>${ic('flag', 16)}<input id="dtxt" maxlength="120" value="${esc(S.dtxt)}" placeholder="مكان التسليم واسم المستلم"><button class="mini" data-act="repick" data-step="dropoff">${ic('target', 16)}</button></div></div>
-      <p class="small center">المسافة التقريبية ${fmtKm(d)} · السعر تحدده المتورات وتختار الأنسب</p>
-      <div class="vehicles">${veh('motor', 'متور', 'الأسرع والأرخص', 'motor')}${veh('car', 'سيارة', 'للأحجام الكبيرة', 'car')}</div>
+      <p class="small center">المسافة التقريبية ${fmtKm(d)} · السعر يحدده المزوّدون وتختار الأنسب</p>
+      <div class="vehicles v3">${veh('motor', 'متور', 'الأسرع والأرخص', 'motor')}${veh('car', 'سيارة', 'للأحجام الكبيرة', 'car')}${veh('truck', 'شاحنة', 'أثاث وبضائع ثقيلة', 'truck')}</div>
       <div class="filt">${sz('small', 'حجم صغير')}${sz('medium', 'متوسط')}${sz('large', 'كبير')}</div>
       <input id="notes" class="notes" maxlength="300" placeholder="ملاحظات (رقم المستلم، الدفع عند التسليم…)" value="${esc(S.notes)}">
       ${S.guard === 'restricted' ? `<div class="kyc-banner">${ic('shield', 20)}<span>حسابك مقيّد مؤقتاً بسبب إلغاءات متكررة. يُفتح تلقائياً بعد انتهاء المدة.</span></div>` : ''}
-      <button class="btn full big" data-act="request">اطلب التوصيل</button><button class="link" data-act="cancelcompose">رجوع</button>`;
+      <button class="btn full big" data-act="request">${S.dveh === 'truck' ? 'اطلب شاحنة' : S.dveh === 'car' ? 'اطلب توصيل بسيارة' : 'اطلب توصيل بمتور'}</button><button class="link" data-act="cancelcompose">رجوع</button>`;
   }
   function searchingHtml(r) {
     const secs = Math.floor((Date.now() - new Date(r.created_at)) / 1000);
@@ -255,7 +252,6 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     try {
       if (a === 'locate') locate(false);
       else if (a === 'filter') { S.filter = b.dataset.f; map?.syncCars(shownTaxis(), onTapTaxi); draw(true); }
-      else if (a === 'dir') openDirectory(S.dir, t => { S.sel = t; if (t.state === 'live' && t.lat != null) map?.flyTo([t.lat, t.lng], 16); draw(true); }, S.filter)
       else if (a === 'tclose') { S.sel = null; draw(true); }
       else if (a === 'tlocate') { const t = S.dir.find(x => x.k === b.dataset.k); if (t?.lat != null) map?.flyTo([t.lat, t.lng], 17); }
       else if (a === 'start' || a === 'recent') { S.kind = a === 'recent' ? 'taxi' : (b.dataset.kind || 'taxi'); S.pre = a === 'recent' ? recents()[+b.dataset.i] || null : null; S.dtxt = S.pre ? S.pre.t : ''; S.sel = null; navRelease(S.nav); S.nav = navPush(() => { S.nav = null; S.mode = 'idle'; clearRideMarks(); draw(true); loadTaxis(true); }); S.mode = 'pick'; S.step = 'pickup'; S.pickup = null; S.dropoff = null; map?.syncCars([]); if (S.me) map?.map.setView(S.me, 16); draw(true); }
@@ -338,5 +334,5 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     };
   }
 
-  return () => { timers.forEach(clearInterval); unsubs.forEach(f => f()); chans.forEach(c => db.removeChannel(c)); unwatch?.(); map?.destroy(); };
+  return () => { window.removeEventListener('wn-config', onCfg); timers.forEach(clearInterval); unsubs.forEach(f => f()); chans.forEach(c => db.removeChannel(c)); unwatch?.(); map?.destroy(); };
 }

@@ -5,8 +5,8 @@ import { ic } from './icons.js';
 export const favs = () => { try { return new Set(JSON.parse(localStorage.getItem('ween-fav') || '[]')); } catch { return new Set(); } };
 const saveFavs = s => { try { localStorage.setItem('ween-fav', JSON.stringify([...s])); } catch { } };
 const ST = { live: ['متاح الآن', 'ok'], busy: ['في رحلة', 'live'], offline: ['غير متصل', ''] };
-export const roleLabel = r => r === 'office' ? 'مكتب تكسي' : r === 'motor' ? 'متور توصيل' : 'سائق';
-export const roleIcon = r => r === 'office' ? 'bag' : r === 'motor' ? 'motor' : 'car';
+export const roleLabel = r => r === 'office' ? 'مكتب تكسي' : r === 'motor' ? 'متور توصيل' : r === 'truck' ? 'سائق شاحنة' : 'سائق';
+export const roleIcon = r => r === 'office' ? 'bag' : r === 'motor' ? 'motor' : r === 'truck' ? 'truck' : 'car';
 const avCls = r => r === 'office' ? 'gold' : r === 'motor' ? 'orange' : '';
 
 // نجوم من 5: التقييم الافتراضي للجدد 4.0 ويتغير مع التقييمات الحقيقية
@@ -20,7 +20,7 @@ export function taxiCard(t, { canLocate = true } = {}) {
   const [stl, stc] = ST[t.state] || ST.offline;
   return `<div class="tcard"><div class="row"><div class="avatar-s ${avCls(t.role)}">${ic(roleIcon(t.role), 22)}</div>
     <div class="grow"><b>${esc(t.name)}</b><small>${roleLabel(t.role)}${t.area ? ' · ' + esc(t.area) : ''}</small></div><span class="pill ${stc}">${stl}</span></div>
-    <div class="chips">${ratingChip(t)}<span class="chip">${t.trips || 0} رحلة</span>${t.vehicle ? `<span class="chip">${ic(t.role === 'motor' ? 'motor' : 'car', 14)} ${esc(t.vehicle)}</span>` : ''}${t.since ? `<span class="chip">منذ ${t.since}</span>` : ''}</div>
+    <div class="chips">${ratingChip(t)}<span class="chip">${t.trips || 0} رحلة</span>${t.vehicle ? `<span class="chip">${ic(t.role === 'motor' ? 'motor' : t.role === 'truck' ? 'truck' : 'car', 14)} ${esc(t.vehicle)}</span>` : ''}${t.since ? `<span class="chip">منذ ${t.since}</span>` : ''}</div>
     <div class="actions3">${t.phone ? `<a class="btn light" href="tel:${esc(t.phone)}">${ic('phone', 18)} اتصال</a>` : ''}${canLocate && t.state === 'live' ? `<button class="btn light" data-act="tlocate" data-k="${t.k}">${ic('target', 18)} على الخريطة</button>` : ''}<button class="btn light" data-act="tclose">إغلاق</button></div></div>`;
 }
 

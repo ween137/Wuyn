@@ -1,4 +1,4 @@
-export const roleNames = { customer: 'زبون', driver: 'سائق', motor: 'متور توصيل', office: 'مكتب تكسي', admin: 'مدير النظام' };
+export const roleNames = { customer: 'زبون', driver: 'سائق', motor: 'متور توصيل', truck: 'سائق شاحنة', office: 'مكتب تكسي', admin: 'مدير النظام' };
 export const sizeNames = { small: 'صغير', medium: 'متوسط', large: 'كبير' };
 const dNames = { searching: 'نبحث عن مندوب', accepted: 'تم قبول الطلب', on_the_way: 'المندوب في الطريق للاستلام', arrived: 'المندوب عند الاستلام', started: 'في الطريق للتسليم', completed: 'تم التسليم', cancelled: 'ملغى', no_driver: 'لم يرد أحد' };
 export const stName = (s, kind) => (kind === 'delivery' ? dNames[s] : statusNames[s]) || s;
@@ -7,7 +7,9 @@ export const statusNames = {
   arrived: 'وصلت السيارة', started: 'الرحلة جارية', completed: 'اكتملت الرحلة',
   cancelled: 'ملغاة', no_driver: 'لم يرد أحد',
 };
-export const vehicleNames = { economy: 'اقتصادي', comfort: 'مريح' };
+export const vehicleNames = { economy: 'اقتصادي', comfort: 'مريح', motor: 'متور', car: 'سيارة', truck: 'شاحنة' };
+// تفضيلات الجهاز (من شاشة الإعدادات). القيمة '0' = معطّل
+export const pref = (k, d = '1') => { try { return (JSON.parse(localStorage.getItem('wn-set') || '{}') || {})[k] ?? d; } catch { return d; } };
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function toast(s, kind = '') {
@@ -37,9 +39,17 @@ export function hav(a, b, c, d) { const R = 6371000, r = x => x * Math.PI / 180,
 // رسائل الأخطاء بالعربية
 export function errMsg(e) {
   const m = String(e?.message || e || '');
-  if (m === 'identity_required') return 'identity_required';
   if (m === 'rate_limited') return 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.';
   if (m === 'location_required') return 'فعّل الموقع أولاً ليتمكن الزبون من تتبعك.';
+  if (m === 'pickup_too_far') return 'نقطة الانطلاق بعيدة أكثر من 500 م عن موقعك الحالي. حرّك الدبوس قرب موقعك.';
+  if (m === 'device_required') return 'تعذّر التحقق من جهازك. أعد تحميل التطبيق وحاول مجدداً.';
+  if (m === 'mock_location') return 'تم رصد موقع وهمي. عطّل تطبيقات تغيير الموقع ثم حاول مجدداً.';
+  if (/^account_restricted/.test(m)) { const mn = +m.split(':')[1]; return mn ? 'حسابك مقيّد مؤقتاً بسبب إلغاءات متكررة. حاول بعد ' + (mn >= 60 ? Math.ceil(mn / 60) + ' ساعة' : mn + ' دقيقة') + '.' : 'تم تقييد هذا الحساب. تواصل مع الدعم.'; }
+  if (/^price_too_low:/.test(m)) return 'السعر أقل من الحد الأدنى المسموح (' + Number(m.split(':')[1]).toLocaleString('en') + ' ل.س).';
+  if (/^price_too_high:/.test(m)) return 'السعر أعلى من الحد الأقصى المسموح (' + Number(m.split(':')[1]).toLocaleString('en') + ' ل.س).';
+  if (m === 'price_not_set') return 'سعر هذه الخدمة غير مضبوط بعد. تواصل مع الإدارة.';
+  if (m === 'pin_required') return 'أدخل رمز البدء الذي يظهر على شاشة الزبون.';
+  if (m === 'pin_locked') return 'تجاوزت عدد المحاولات. اطلب من الزبون مراجعة الدعم.';
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'لا يوجد اتصال بالإنترنت.';
   if (/[؀-ۿ]/.test(m)) return m;
   if (/JWT|expired/i.test(m)) return 'انتهت الجلسة. سجّل الدخول مجدداً.';
@@ -54,7 +64,7 @@ export async function busy(btn, fn) {
 // نغمة قصيرة عند وصول طلب (تحتاج لمسة سابقة من المستخدم حتى يسمح المتصفح)
 let _ac; document.addEventListener('pointerdown', () => { try { _ac ||= new (window.AudioContext || window.webkitAudioContext)(); _ac.resume?.(); } catch {} }, { once: false, passive: true });
 export function beep() {
-  try { if (!_ac) return; const t = _ac.currentTime; [0, .18].forEach((d, i) => { const o = _ac.createOscillator(), g = _ac.createGain(); o.frequency.value = i ? 988 : 784; g.gain.setValueAtTime(.0001, t + d); g.gain.exponentialRampToValueAtTime(.25, t + d + .02); g.gain.exponentialRampToValueAtTime(.0001, t + d + .16); o.connect(g).connect(_ac.destination); o.start(t + d); o.stop(t + d + .17); }); navigator.vibrate?.([200, 100, 200]); } catch {}
+  try { if (!_ac || pref('sound') === '0') return; const t = _ac.currentTime; [0, .18].forEach((d, i) => { const o = _ac.createOscillator(), g = _ac.createGain(); o.frequency.value = i ? 988 : 784; g.gain.setValueAtTime(.0001, t + d); g.gain.exponentialRampToValueAtTime(.25, t + d + .02); g.gain.exponentialRampToValueAtTime(.0001, t + d + .16); o.connect(g).connect(_ac.destination); o.start(t + d); o.stop(t + d + .17); }); if (pref('vib') !== '0') navigator.vibrate?.([200, 100, 200]); } catch {}
 }
 
 // إشعارات المتصفح (تعمل عندما تكون الصفحة مفتوحة في الخلفية)

@@ -29,6 +29,7 @@ const ERR = m => {
   if (/not_open/.test(m)) return 'الحجز على هذه الرحلة مغلق.';
   if (/rate/.test(m)) return 'محاولات كثيرة. انتظر قليلاً.';
   if (/inactive/.test(m)) return 'حسابك غير فعّال.';
+  if (/account_restricted/.test(m)) return 'حسابك مقيّد مؤقتاً بسبب إلغاءات متكررة. حاول لاحقاً.';
   if (/bad_input/.test(m)) return 'تحقق من البيانات: الوصف والوزن واسم المستلم وهاتفه.';
   if (/forbidden/.test(m)) return 'هذه الصفحة للإدارة فقط.';
   if (/finished/.test(m)) return 'الرحلة منتهية ولا يمكن تعديلها.';
@@ -194,7 +195,8 @@ function openBook(trip, allTrips, done) {
     const a = { p_weight: w, p_desc: f.desc.value.trim(), p_cat: cat, p_packages: Math.max(1, parseInt(f.pk.value) || 1), p_fragile: f.fr.checked, p_pickup: f.pick.value.trim(), p_rname: f.rn.value.trim(), p_rphone: f.rp.value.trim(), p_raddr: f.ra.value.trim(), p_shop: f.shop.value.trim() || null };
     try {
       lset('cargo-shop', f.shop.value.trim()); lset('cargo-pick', f.pick.value.trim());
-      const r = w > rem ? await rpc('cargo_book_auto', { p_dest: trip.destination, ...a }) : [await rpc('cargo_book', { p_trip: trip.id, ...a })];
+      const book = () => w > rem ? rpc('cargo_book_auto', { p_dest: trip.destination, ...a }) : rpc('cargo_book', { p_trip: trip.id, ...a }).then(v => [v]);
+      const r = await book();
       success(L, r, trip, f.rn.value.trim(), done);
     } catch (x) { fail(x.message); go.disabled = false; go.innerHTML = lab; }
   });
@@ -202,7 +204,7 @@ function openBook(trip, allTrips, done) {
 function success(L, parts, trip, rname, done) {
   const total = parts.reduce((s, p) => s + Number(p.price), 0), pin = parts[0].pin;
   const text = `شحنة جديدة عبر تطبيق وين؟\nمن ${trip.origin} إلى ${trip.destination}\nالمستلم: ${rname}\nرمز التسليم: ${pin}\nأعطه للسائق عند الاستلام.`;
-  L.body.innerHTML = `<div class="cg-ok"><div class="cg-check">${ic('check', 46)}</div><h2>تم حجز مكانك ✅</h2>
+  L.body.innerHTML = `<div class="cg-ok"><div class="cg-check">${ic('check', 46)}</div><h2>تم حجز مكانك</h2>
     <p class="muted">${parts.length > 1 ? `وُزّعت شحنتك على ${parts.length} شاحنات` : `${esc(trip.origin)} ← ${esc(trip.destination)}`}</p>
     <div class="cg-pin big"><small>رمز التسليم للمستلم</small><b dir="ltr">${esc(pin)}</b><small>يعطيه المستلم للسائق عند استلام البضاعة</small></div>
     <div class="cg-sum"><div><b>${num(parts.reduce((s, p) => s + Number(p.weight_kg), 0))}</b><small>كغ</small></div><div><b>${num(total)}</b><small>ل.س (نقداً عند التسليم)</small></div></div>

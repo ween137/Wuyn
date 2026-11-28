@@ -1,20 +1,20 @@
 // لوحة الإدارة: نظرة عامة، كل الطلبات بتفاصيلها، خريطة حية، الحسابات، طلبات التفعيل والرموز
-import { esc, toast, money, fmtKm, fmtDate, fmtTime, ago, errMsg, roleNames, stName, sizeNames, toggleTheme } from './utils.js';
+import { esc, toast, money, fmtKm, fmtDate, fmtTime, ago, errMsg, roleNames, stName, sizeNames, toggleTheme, latin } from './utils.js';
 import { ic } from './icons.js';
 import { buildShell } from './shell.js';
 import { createMap, YABROUD } from './map.js';
 import { ensureLeaflet } from './loader.js';
 import { confirmBox } from './rides.js';
-import { normalizePhone } from './signin.js';
+import { normalizePhone } from './login.js';
 import { openChat } from './chat.js';
 import { starRow } from './directory.js';
 
-const APP_URL = 'https://wuyn.netlify.app';
-const WANT = { driver: 'سائق سيارة', motor: 'متور توصيل', office: 'مكتب تكسي' };
+const APP_URL = location.origin;
+const WANT = { driver: 'سائق سيارة', motor: 'متور توصيل', truck: 'سائق شاحنة', office: 'مكتب تكسي' };
 const ACTIVE = ['searching', 'accepted', 'on_the_way', 'arrived', 'started', 'no_driver'];
 const stCls = s => s === 'completed' ? 'ok' : (s === 'cancelled' || s === 'no_driver') ? 'bad' : 'live';
 const tel = p => p ? `<a class="tl" href="tel:${esc(p)}" dir="ltr">${esc(p)}</a>` : '';
-const roleOf = p => p.vehicle_kind === 'motor' ? 'motor' : p.role;
+const roleOf = p => (p.vehicle_kind === 'motor' || p.vehicle_kind === 'truck') && p.role === 'driver' ? p.vehicle_kind : p.role;
 
 export function mountAdmin({ app, db, user, logout }) {
   const A = { daily: [], top: [], reviews: [], custs: {}, allRev: false, stats: null, rides: [], live: [], people: [], invites: [], reqs: [], rf: { kind: 'all', st: 'all', q: '' }, pf: { role: 'all', q: '' }, rendered: {} };
@@ -25,14 +25,139 @@ export function mountAdmin({ app, db, user, logout }) {
   shell = buildShell(app, {
     subtitle: 'لوحة الإدارة', start: 'over',
     right: `<button class="tab" id="a-out">خروج</button>`,
-    tabs: [['over', 'نظرة', 'chart'], ['rides', 'الطلبات', 'list'], ['live', 'الخريطة', 'pin'], ['people', 'الحسابات', 'users'], ['codes', 'التفعيل', 'lock']],
+    tabs: [['over', 'نظرة', 'chart'], ['rides', 'الطلبات', 'list'], ['live', 'الخريطة', 'pin'], ['people', 'الحسابات', 'users'], ['prices', 'الأسعار', 'tag'], ['fin', 'المالية', 'shield'], ['codes', 'التفعيل', 'lock'], ['tools', 'التحكم', 'sliders']],
     onShow: (id, pane, first) => {
       if (first) { pane.addEventListener('click', onClick); pane.addEventListener('input', onInput); }
-      ({ over: showOver, rides: showRides, live: showLive, people: showPeople, codes: showCodes })[id](pane, first);
+      ({ over: showOver, rides: showRides, live: showLive, people: showPeople, prices: showPrices, fin: showFin, codes: showCodes, tools: showTools })[id](pane, first);
     },
   });
   app.querySelector('#a-out').onclick = () => logout();
   timers.push(setInterval(() => { if (document.hidden) return; const c = shell.current(); if (c === 'over') loadOver(); else if (c === 'rides') loadRides(); else if (c === 'live') loadLive(); }, 15000));
+
+
+
+  /* ---------- التحكم: العروض + محرّر التطبيق ---------- */
+  function showTools(p) {
+    p.innerHTML = `<div class="page"><h2 class="ph">التحكم بالتطبيق</h2>
+      <button class="tool-card" data-tool="offers">${ic('percent', 26)}<span><b>العروض والخصومات</b><small>أنشئ عروضاً بصور تظهر كشريط وتبويب لكل الزبائن</small></span></button>
+      <button class="tool-card" data-tool="editor">${ic('sliders', 26)}<span><b>محرّر التطبيق المتقدم</b><small>الخدمات، النصوص، الألوان، الإعلان العام، الصيانة، إخفاء العناصر</small></span></button>
+      <button class="tool-card" data-tool="codes">${ic('truck', 26)}<span><b>إضافة سائق شاحنة أو متور</b><small>من تبويب «التفعيل» اختر النوع ثم أنشئ الرمز</small></span></button></div>`;
+    p.onclick = e => { const b = e.target.closest('[data-tool]'); if (!b) return; if (b.dataset.tool === 'offers') window.openAdsAdmin?.(); else if (b.dataset.tool === 'editor') window.openEditor?.(); else shell.show('codes'); };
+  }
+
+  /* ---------- الأسعار: تحكم سريع بكل خدمة ---------- */
+  const SVC = [['taxi', 'تكسي (سيارة)'], ['delivery_motor', 'توصيل بالمتور'], ['delivery_car', 'توصيل بالسيارة'], ['delivery_truck', 'توصيل بالشاحنة']];
+  const pn = (v) => parseFloat(latin(String(v ?? '')).replace(/[^\d.]/g, '')) || 0;
+  const scaleBtns = (scope) => [-10, -5, 5, 10].map(p => `<button class="fchip" data-act="scale" data-pct="${p}" data-scope="${scope}">${p > 0 ? '+' : '−'}${Math.abs(p)}%</button>`).join('');
+  function showPrices(pane, first) { if (first) pane.innerHTML = '<div class="page"><h2 class="ph">التحكم بالأسعار</h2><div id="prc"><div class="spin mid"></div></div></div>'; loadPrices(); }
+  async function loadPrices() {
+    const box = $('prices')?.querySelector('#prc'); if (!box) return;
+    try {
+      const [rules, ct, bt, log] = await Promise.all([rpc('pricing_rules'), rpc('cargo_admin_trips', { p_status: 'open' }).catch(() => []), rpc('bus_admin_trips').catch(() => []), rpc('admin_price_log', { p_limit: 12 }).catch(() => [])]);
+      A.pr = { rules: rules || {}, cargo: (ct || []).filter(t => t.status === 'open'), bus: (bt || []).filter(t => t.status === 'open' && new Date(t.depart_at) > Date.now()), log: log || [] };
+    } catch (e) { box.innerHTML = `<p class="center">${esc(errMsg(e))}</p>`; return; }
+    drawPrices();
+  }
+  function drawPrices() {
+    const box = $('prices')?.querySelector('#prc'); if (!box || !A.pr) return; const R = A.pr.rules, v = k => esc(R[k] && R[k] !== '0' ? R[k] : '');
+    const svcCard = ([k, label]) => `<form class="card prf" data-svc="${k}"><div class="row"><b>${label}</b><select name="mode" class="notes sm"><option value="bid" ${R['price_' + k + '_mode'] !== 'fixed' ? 'selected' : ''}>مزايدة</option><option value="fixed" ${R['price_' + k + '_mode'] === 'fixed' ? 'selected' : ''}>سعر ثابت</option></select></div>
+      <div class="pgrid"><label class="fld"><span>أجرة الفتح</span><input name="base" inputmode="decimal" dir="ltr" value="${v('price_' + k + '_base')}" placeholder="0"></label>
+        <label class="fld"><span>سعر الكيلومتر</span><input name="per_km" inputmode="decimal" dir="ltr" value="${v('price_' + k + '_per_km')}" placeholder="0"></label>
+        <label class="fld"><span>أدنى سعر</span><input name="min" inputmode="decimal" dir="ltr" value="${v('price_' + k + '_min')}" placeholder="بلا حد"></label>
+        <label class="fld"><span>أعلى سعر</span><input name="max" inputmode="decimal" dir="ltr" value="${v('price_' + k + '_max')}" placeholder="بلا حد"></label></div>
+      <p class="small muted">مثال رحلة 5 كم: <b>${money(exFare(k, 5))}</b> · «مزايدة»: السائق يضع سعره ضمن الحدّين · «سعر ثابت»: يُحسب تلقائياً ولا يغيّره السائق</p>
+      <div class="row2"><button type="button" class="btn" data-act="saveprice" data-svc="${k}">حفظ</button><div class="filt">${scaleBtns(k)}</div></div></form>`;
+    const ctrip = t => `<div class="acard slim" data-trip="${t.id}"><div class="rr-top"><b>${esc(t.origin)} ← ${esc(t.destination)}</b><small>${fmtDate(t.depart_at)}</small></div>
+      <div class="pgrid"><label class="fld"><span>سعر الكغ</span><input data-ppk inputmode="decimal" dir="ltr" value="${t.price_per_kg}"></label><label class="fld"><span>أقل أجرة</span><input data-min inputmode="decimal" dir="ltr" value="${t.min_charge}"></label></div>
+      <button class="btn light sm" data-act="ctrip" data-id="${t.id}">حفظ هذه الرحلة</button></div>`;
+    const btrip = t => `<div class="acard slim" data-trip="${t.id}"><div class="rr-top"><b>${esc(t.company_name || '')}: ${esc(t.origin)} ← ${esc(t.destination)}</b><small>${fmtDate(t.depart_at)} · ${t.seats_booked}/${t.seats_total}</small></div>
+      <div class="pgrid"><label class="fld"><span>سعر المقعد</span><input data-bp inputmode="decimal" dir="ltr" value="${t.price}"></label></div>
+      <button class="btn light sm" data-act="btrip" data-id="${t.id}">حفظ هذه الرحلة</button></div>`;
+    box.innerHTML = `<div class="hero-card"><small>تعديل سريع لكل الأسعار</small><b>نسبة مئوية</b><div class="filt">${scaleBtns('all')}</div><span>يشمل قواعد الخدمات + رحلات الشحن والباصات المفتوحة</span></div>
+      ${SVC.map(svcCard).join('')}
+      <form class="card prf" data-svc="gen"><b>إعدادات عامة</b><div class="pgrid"><label class="fld"><span>تقريب السعر لأقرب</span><input name="round" inputmode="decimal" dir="ltr" value="${v('price_round') || 500}"></label>
+        <label class="fld"><span>معامل المسافة الفعلية (× خط مستقيم)</span><input name="road" inputmode="decimal" dir="ltr" value="${v('price_road_factor') || 1.3}"></label></div>
+        <button type="button" class="btn light" data-act="saveprice" data-svc="gen">حفظ</button></form>
+      <div class="card"><div class="row"><b>الشحن (${A.pr.cargo.length} رحلة مفتوحة)</b><div class="filt">${scaleBtns('cargo')}</div></div>
+        <div class="pgrid"><label class="fld"><span>سعر الكغ للكل</span><input id="cb-ppk" inputmode="decimal" dir="ltr"></label><label class="fld"><span>أقل أجرة للكل</span><input id="cb-min" inputmode="decimal" dir="ltr"></label></div>
+        <button class="btn full" data-act="cbulk">تطبيق على كل الرحلات المفتوحة</button></div>${A.pr.cargo.map(ctrip).join('')}
+      <div class="card"><div class="row"><b>الباصات (${A.pr.bus.length} رحلة مفتوحة)</b><div class="filt">${scaleBtns('bus')}</div></div>
+        <div class="pgrid"><label class="fld"><span>سعر المقعد للكل</span><input id="bb-price" inputmode="decimal" dir="ltr"></label></div>
+        <button class="btn full" data-act="bbulk">تطبيق على كل الرحلات المفتوحة</button><p class="small muted">الحجوزات الحالية تبقى بسعرها؛ التغيير للحجوزات الجديدة فقط.</p></div>${A.pr.bus.map(btrip).join('')}
+      <h3 class="sec">آخر التغييرات</h3>${A.pr.log.map(l => `<div class="acard slim"><div class="rr-top"><b>${esc({ set_prices: 'تعديل قواعد', scale: 'تعديل بنسبة', trip_price: 'سعر رحلة' }[l.action] || l.action)}</b><small>${fmtDate(l.created_at)} ${fmtTime(l.created_at)}</small></div><small>${esc(l.admin || '')} · ${esc(JSON.stringify(l.detail || {}).slice(0, 140))}</small></div>`).join('') || '<p class="center muted">لا تغييرات بعد.</p>'}`;
+  }
+  function exFare(k, km) {
+    const R = A.pr.rules, n = x => parseFloat(R[x]) || 0, step = Math.max(n('price_round') || 500, 1); let f = n(`price_${k}_base`) + n(`price_${k}_per_km`) * km * (n('price_road_factor') || 1.3);
+    if (f <= 0) return 0; f = Math.ceil(f / step) * step; if (n(`price_${k}_min`) > 0) f = Math.max(f, n(`price_${k}_min`)); if (n(`price_${k}_max`) > 0) f = Math.min(f, n(`price_${k}_max`)); return f;
+  }
+  async function priceAction(a, b) {
+    const done = async m => { toast(m, 'ok'); await loadPrices(); };
+    if (a === 'scale') {
+      const pct = +b.dataset.pct, sc = b.dataset.scope, name = sc === 'all' ? 'كل الخدمات' : sc === 'cargo' ? 'الشحن' : sc === 'bus' ? 'الباصات' : SVC.find(x => x[0] === sc)?.[1];
+      if (!await confirmBox(`${pct > 0 ? 'رفع' : 'خفض'} أسعار ${name} بنسبة ${Math.abs(pct)}%؟`, 'تطبيق', 'رجوع')) return;
+      await rpc('admin_scale_prices', { p_pct: pct, p_scope: sc }); await done('تم التعديل');
+    } else if (a === 'saveprice') {
+      const f = b.closest('form'), svc = b.dataset.svc, o = {};
+      if (svc === 'gen') { o.price_round = String(pn(f.elements.round.value) || 500); o.price_road_factor = String(pn(f.elements.road.value) || 1.3); }
+      else { o[`price_${svc}_mode`] = f.elements.mode.value; for (const k of ['base', 'per_km', 'min', 'max']) o[`price_${svc}_${k}`] = String(pn(f.elements[k].value)); }
+      if (o[`price_${svc}_mode`] === 'fixed' && !(+o[`price_${svc}_base`] > 0 || +o[`price_${svc}_per_km`] > 0)) throw new Error('في الوضع الثابت أدخل أجرة الفتح أو سعر الكيلومتر.');
+      b.disabled = true; try { await rpc('admin_set_prices', { p: o }); await done('تم الحفظ'); } finally { b.disabled = false; }
+    } else if (a === 'ctrip') { const r = b.closest('[data-trip]'); await rpc('admin_set_trip_price', { p_service: 'cargo', p_trip: +r.dataset.trip, p_price: pn(r.querySelector('[data-ppk]').value), p_min: pn(r.querySelector('[data-min]').value) }); await done('تم الحفظ'); }
+    else if (a === 'btrip') { const r = b.closest('[data-trip]'); await rpc('admin_set_trip_price', { p_service: 'bus', p_trip: +r.dataset.trip, p_price: pn(r.querySelector('[data-bp]').value) }); await done('تم الحفظ'); }
+    else if (a === 'cbulk') {
+      const ppk = pn($('prices').querySelector('#cb-ppk').value), mn = $('prices').querySelector('#cb-min').value.trim() === '' ? null : pn($('prices').querySelector('#cb-min').value);
+      if (!ppk) throw new Error('اكتب سعر الكغ.'); if (!await confirmBox('تطبيق السعر على كل رحلات الشحن المفتوحة؟', 'تطبيق', 'رجوع')) return;
+      const n = await rpc('admin_set_trip_price', { p_service: 'cargo', p_trip: null, p_price: ppk, p_min: mn }); await done(`تم تعديل ${n} رحلة`);
+    } else if (a === 'bbulk') {
+      const p = pn($('prices').querySelector('#bb-price').value); if (!p) throw new Error('اكتب سعر المقعد.'); if (!await confirmBox('تطبيق السعر على كل رحلات الباصات المفتوحة؟', 'تطبيق', 'رجوع')) return;
+      const n = await rpc('admin_set_trip_price', { p_service: 'bus', p_trip: null, p_price: p }); await done(`تم تعديل ${n} رحلة`);
+    }
+  }
+
+  /* ---------- المالية: العمولات + إعدادات العروض + مكافحة الاحتيال ---------- */
+  const FIN_KEYS = [
+    ['commission_individual', 'عمولة السائق الفردي %'], ['commission_fleet', 'عمولة المكاتب/الأساطيل %'], ['fleet_min_vehicles', 'أقل عدد مركبات فعّالة للأسطول'],
+    ['launch_promo_days', 'مدة عرض الإطلاق (يوم) لكل سائق جديد'], ['launch_promo_global_until', 'عرض إطلاق عام حتى (تاريخ ISO، فارغ = معطّل)'],
+    ['daily_promo_cap', 'سقف دعم الخصومات اليومي (ل.س، 0 = لا خصومات)'], ['first_ride_discount', 'خصم أول رحلة (ل.س)'], ['referral_credit', 'مكافأة الإحالة للداعي (ل.س)'],
+    ['min_promo_distance_m', 'أقل مسافة فعلية لاحتساب الخصم/الإحالة (م)'], ['pickup_radius_m', 'أقصى بعد للانطلاق عن موقع الزبون (م)'], ['collusion_gps_m', 'حد تطابق موقع الزبون والسائق (م)'],
+    ['cancel_move_m', 'تحرك السائق المعدود كمخالفة إلغاء (م)'], ['cancel_strike_limit', 'عدد مخالفات الإلغاء قبل التقييد'], ['restrict_hours', 'مدة تقييد الحساب بعد المخالفات (ساعة)'], ['require_device', 'اشتراط device_id (1 = نعم)'],
+  ];
+  function showFin(pane, first) { if (first) pane.innerHTML = '<div class="page"><h2 class="ph">المالية والحماية</h2><div id="fin"><div class="spin mid"></div></div></div>'; loadFin(); }
+  async function loadFin() {
+    const box = $('fin')?.querySelector('#fin'); if (!box) return;
+    try {
+      const [com, flags, st] = await Promise.all([rpc('admin_commissions'), rpc('admin_fraud_flags'), db.from('settings').select('key,value')]);
+      A.fin = { com: com || [], flags: flags || { users: [], devices: [] }, set: Object.fromEntries((st.data || []).map(r => [r.key, r.value])) };
+    } catch (e) { box.innerHTML = `<p class="center">${esc(errMsg(e))}</p>`; return; }
+    const { com, flags, set } = A.fin, tot = com.reduce((a, x) => ({ g: a.g + x.gross, c: a.c + x.commission, r: a.r + x.refunds }), { g: 0, c: 0, r: 0 });
+    box.innerHTML = `<div class="hero-card"><small>عمولات هذا الشهر</small><b>${money(tot.c)}</b><span>من إجمالي ${money(tot.g)} · تعويض خصومات ${money(tot.r)}</span></div>
+      <h3 class="sec">المزوّدون هذا الشهر</h3>${com.filter(x => x.rides || x.commission).map(x => `<div class="acard slim"><div class="rr-top"><b>${esc(x.name || '—')}</b><span class="pill ${+x.rate === 0 ? 'ok' : ''}">${+x.rate}%</span></div>
+        <small>${esc(roleNames[x.role] || '')} · ${x.rides} رحلة · إجمالي ${money(x.gross)} · عمولة ${money(x.commission)}${x.refunds ? ' · تعويض ' + money(x.refunds) : ''}</small>
+        <div class="row2"><button class="btn light sm" data-act="terms" data-id="${x.id}" data-n="${esc(x.name || '')}">تعديل الشروط</button></div></div>`).join('') || '<p class="center muted">لا رحلات مكتملة هذا الشهر.</p>'}
+      <h3 class="sec">الإعدادات</h3><form id="setf" class="card">${FIN_KEYS.map(([k, l]) => `<label class="fld"><span>${l}</span><input name="${k}" dir="ltr" value="${esc(set[k] ?? '')}"></label>`).join('')}<button type="button" class="btn full" data-act="saveset">حفظ الإعدادات</button><p class="small">الخصومات والإحالة مغلقة حتى تضع قيماً أكبر من صفر في خصم أول رحلة وسقف الدعم اليومي.</p></form>
+      <h3 class="sec">حسابات مقيّدة / مخالفات</h3>${flags.users.map(u => `<div class="acard slim warnc"><div class="rr-top"><b>${esc(u.name || '—')}</b><small>${esc(u.phone || '')}</small></div><small>مخالفات إلغاء: ${u.strikes}${u.restricted_until && new Date(u.restricted_until) > Date.now() ? ' · مقيّد حتى ' + fmtDate(u.restricted_until) + ' ' + fmtTime(u.restricted_until) : ''}</small><button class="btn light sm" data-act="unrestrict" data-id="${u.user_id}">رفع التقييد</button></div>`).join('') || '<p class="center muted">لا حسابات مقيّدة.</p>'}
+      ${flags.devices.length ? `<p class="small center">أجهزة بها مخالفات: ${flags.devices.length} (تُدار تلقائياً)</p>` : ''}`;
+  }
+  async function saveSettings(b) {
+    const f = $('fin').querySelector('#setf'); b.disabled = true;
+    try {
+      for (const [k] of FIN_KEYS) {
+        const v = f.elements[k].value.trim(); if (v === (A.fin.set[k] ?? '')) continue;
+        if (k !== 'launch_promo_global_until' && v !== '' && !/^\d+(\.\d+)?$/.test(v)) throw new Error('قيمة غير صحيحة: ' + k);
+        if (k === 'launch_promo_global_until' && v !== '' && isNaN(Date.parse(v))) throw new Error('تاريخ غير صحيح');
+        const { data, error } = await db.from('settings').update({ value: v }).eq('key', k).select('key'); if (error) throw error;
+        if (!data?.length) { const r = await db.from('settings').insert({ key: k, value: v }); if (r.error) throw r.error; }
+      }
+      toast('تم حفظ الإعدادات', 'ok'); loadFin();
+    } finally { b.disabled = false; }
+  }
+  async function editTerms(id, name) {
+    const o = prompt('عمولة خاصة بالنسبة المئوية لـ ' + name + ' (اتركها فارغة لاستخدام القاعدة العامة):', ''); if (o === null) return;
+    const d = prompt('تفعيل عرض 0% لعدد أيام من الآن (اتركها فارغة بلا عرض):', ''); if (d === null) return;
+    const ov = o.trim() === '' ? null : parseFloat(o), dd = d.trim() === '' ? null : parseInt(d, 10);
+    if ((ov != null && (isNaN(ov) || ov < 0 || ov > 100)) || (dd != null && (isNaN(dd) || dd < 0 || dd > 365))) throw new Error('قيم غير صحيحة.');
+    await rpc('admin_set_provider_terms', { p_provider: id, p_override: ov, p_promo_days: dd, p_note: null }); toast('تم', 'ok'); loadFin();
+  }
 
   /* ---------- نظرة عامة ---------- */
   function showOver(pane, first) { if (first) pane.innerHTML = '<div class="page"><h2 class="ph">نظرة عامة</h2><div id="ov"><div class="spin mid"></div></div></div>'; loadOver(); }
@@ -44,7 +169,7 @@ export function mountAdmin({ app, db, user, logout }) {
       ${s.pending_requests ? `<button class="alert-row" data-act="goto" data-t="codes">${ic('bell', 20)}<span><b>${s.pending_requests}</b> طلب تفعيل ينتظر رمزك</span>${ic('back', 16)}</button>` : ''}
       <h3 class="sec">الآن</h3><div class="sgrid">${c(s.active_now, 'طلبات جارية', 'hot', 'goto-rides')}${c(s.online, 'ظاهرون على الخريطة', 'ok', 'goto-live')}</div>
       <h3 class="sec">الطلبات</h3><div class="sgrid">${c(s.rides_total, 'كل الطلبات')}${c(s.deliveries_total, 'طلبات التوصيل')}${c(s.completed, 'مكتملة')}${c(s.cancelled, 'ملغاة / بلا رد')}</div>
-      <h3 class="sec">الشبكة</h3><div class="sgrid">${c(s.offices, 'مكاتب')}${c(s.drivers, 'سائقو سيارات')}${c(s.motors, 'متورات')}${c(s.customers, 'زبائن')}${c(s.verified, 'هويات موثّقة')}${c(s.rating_avg ?? '—', 'متوسط التقييم')}</div>
+      <h3 class="sec">الشبكة</h3><div class="sgrid">${c(s.offices, 'مكاتب')}${c(s.drivers, 'سائقو سيارات')}${c(s.motors, 'متورات')}${c(s.customers, 'زبائن')}${c(s.rating_avg ?? '—', 'متوسط التقييم')}</div>
       <h3 class="sec">آخر 14 يوماً</h3>${chart()}
       <h3 class="sec">أفضل المنفّذين</h3>${A.top.slice(0, 8).map((t, i) => `<div class="acard slim"><div class="rr-top"><b>${i + 1}. ${esc(t.name)}</b><span class="rate">${starRow(blend(t))}<b>${blend(t).toFixed(1)}</b><small>${t.rating_n ? '(' + t.rating_n + ')' : 'جديد'}</small></span></div>
         <small>${esc(roleNames[t.role] || '')} · ${t.trips} مكتملة · ${money(t.revenue)}${t.cancels ? ' · ألغى ' + t.cancels : ''}</small></div>`).join('') || '<p class="center muted">لا بيانات بعد.</p>'}
@@ -135,8 +260,8 @@ export function mountAdmin({ app, db, user, logout }) {
     const on = A.live.filter(t => (t.state === 'live' || t.state === 'busy') && t.lat != null);
     map?.syncCars(on.map(t => ({ ...t, k: t.id })), t => { p.querySelector('#llist').scrollIntoView({ behavior: 'smooth' }); toast(`${t.name} · ${roleNames[t.role] || ''}`); });
     const cnt = r => A.live.filter(t => t.role === r && (t.state === 'live' || t.state === 'busy')).length;
-    p.querySelector('#lsum').innerHTML = `<span class="fchip on">سيارات ${cnt('driver')}</span><span class="fchip on">متورات ${cnt('motor')}</span><span class="fchip on">مكاتب ${cnt('office')}</span>`;
-    p.querySelector('#llist').innerHTML = A.live.map(t => { const [l, c] = STL[t.state] || STL.offline; return `<div class="acard slim"><div class="rr-top"><b>${ic(t.role === 'office' ? 'bag' : t.role === 'motor' ? 'motor' : 'car', 16)} ${esc(t.name)}</b><span class="pill ${c}">${l}</span></div>
+    p.querySelector('#lsum').innerHTML = `<span class="fchip on">سيارات ${cnt('driver')}</span><span class="fchip on">متورات ${cnt('motor')}</span><span class="fchip on">شاحنات ${cnt('truck')}</span><span class="fchip on">مكاتب ${cnt('office')}</span>`;
+    p.querySelector('#llist').innerHTML = A.live.map(t => { const [l, c] = STL[t.state] || STL.offline; return `<div class="acard slim"><div class="rr-top"><b>${ic(t.role === 'office' ? 'bag' : t.role === 'motor' ? 'motor' : t.role === 'truck' ? 'truck' : 'car', 16)} ${esc(t.name)}</b><span class="pill ${c}">${l}</span></div>
       <small>${esc(roleNames[t.role] || '')}${t.area ? ' · ' + esc(t.area) : ''}${t.vehicle ? ' · ' + esc(t.vehicle) : ''}</small>
       <small>${t.updated_at ? 'آخر موقع ' + ago(t.updated_at) : 'لم يشارك موقعه بعد'}${t.state === 'busy' && t.ride_id ? ' · طلب #' + t.ride_id : ''}${t.status !== 'active' ? ' · الحساب ' + esc(t.status) : ''}</small>${tel(t.phone)}${t.lat != null && (t.state === 'live' || t.state === 'busy') ? `<button class="btn light sm" data-act="lfly" data-id="${t.id}">${ic('target', 16)} على الخريطة</button>` : ''}</div>`; }).join('') || '<p class="center muted">لا يوجد مكاتب أو سائقون مسجّلون.</p>';
   }
@@ -153,11 +278,11 @@ export function mountAdmin({ app, db, user, logout }) {
   }
   function drawPeople() {
     const p = $('people'), f = A.pf, q = f.q.toLowerCase();
-    const R = [['all', 'الكل'], ['customer', 'زبائن'], ['office', 'مكاتب'], ['driver', 'سائقون'], ['motor', 'متورات']];
+    const R = [['all', 'الكل'], ['customer', 'زبائن'], ['office', 'مكاتب'], ['driver', 'سائقون'], ['motor', 'متورات'], ['truck', 'شاحنات']];
     p.querySelector('#pf').innerHTML = R.map(([k, l]) => `<button class="fchip ${f.role === k ? 'on' : ''}" data-act="pr" data-v="${k}">${l} <em>${k === 'all' ? A.people.length : A.people.filter(x => roleOf(x) === k).length}</em></button>`).join('');
     const rows = A.people.filter(x => (f.role === 'all' || roleOf(x) === f.role) && (!q || (x.full_name + ' ' + x.phone).toLowerCase().includes(q)));
     p.querySelector('#plist').innerHTML = rows.map(x => `<div class="acard slim"><div class="rr-top"><b>${esc(x.full_name)}</b><span class="pill ${x.status === 'active' ? 'ok' : 'bad'}">${x.status === 'active' ? 'فعّال' : x.status === 'disabled' ? 'معطّل' : 'معلّق'}</span></div>
-      <small>${esc(roleNames[roleOf(x)] || '')}${x.area ? ' · ' + esc(x.area) : ''} · منذ ${fmtDate(x.created_at)}</small>${A.custs[x.id] ? `<div class="chips"><span class="chip">${A.custs[x.id].rides} طلب</span><span class="chip">${A.custs[x.id].completed} مكتمل</span>${A.custs[x.id].cancels ? `<span class="chip bad">ألغى ${A.custs[x.id].cancels}</span>` : ''}<span class="chip">${money(A.custs[x.id].spent)}</span><span class="chip ${A.custs[x.id].verified ? '' : 'bad'}">${A.custs[x.id].verified ? 'هوية موثّقة' : 'غير موثّق'}</span></div>` : ''}${tel(x.phone)}
+      <small>${esc(roleNames[roleOf(x)] || '')}${x.area ? ' · ' + esc(x.area) : ''} · منذ ${fmtDate(x.created_at)}</small>${A.custs[x.id] ? `<div class="chips"><span class="chip">${A.custs[x.id].rides} طلب</span><span class="chip">${A.custs[x.id].completed} مكتمل</span>${A.custs[x.id].cancels ? `<span class="chip bad">ألغى ${A.custs[x.id].cancels}</span>` : ''}<span class="chip">${money(A.custs[x.id].spent)}</span>${A.custs[x.id].verified ? '<span class="chip">هوية موثّقة</span>' : ''}</div>` : ''}${tel(x.phone)}
       ${x.role !== 'admin' ? `<button class="btn light sm ${x.status === 'active' ? 'danger' : ''}" data-act="pstatus" data-id="${x.id}" data-s="${x.status === 'active' ? 'disabled' : 'active'}">${x.status === 'active' ? 'تعطيل الحساب' : 'تفعيل الحساب'}</button>` : ''}</div>`).join('') || '<p class="center muted">لا توجد نتائج.</p>';
   }
 
@@ -168,7 +293,7 @@ export function mountAdmin({ app, db, user, logout }) {
       <form class="card" id="invf" novalidate onsubmit="return false">
         <label class="fld"><span>الاسم</span><input name="name" maxlength="100" required></label>
         <label class="fld"><span>رقم الهاتف</span><input name="phone" type="tel" inputmode="tel" dir="ltr" placeholder="09xxxxxxxx" required></label>
-        <div class="fld"><span>النوع</span><div class="kinds"><label><input type="radio" name="role" value="driver" checked><b>سائق سيارة</b></label><label><input type="radio" name="role" value="motor"><b>متور توصيل</b></label><label><input type="radio" name="role" value="office"><b>مكتب تكسي</b></label></div></div>
+        <div class="fld"><span>النوع</span><div class="kinds"><label><input type="radio" name="role" value="driver" checked><b>سائق سيارة</b></label><label><input type="radio" name="role" value="motor"><b>متور توصيل</b></label><label><input type="radio" name="role" value="truck"><b>سائق شاحنة</b></label><label><input type="radio" name="role" value="office"><b>مكتب تكسي</b></label></div></div>
         <label class="fld"><span>المنطقة (اختياري)</span><input name="area" maxlength="60"></label>
         <label class="fld"><span>المركبة: النوع والموديل (اختياري)</span><input name="make" maxlength="40" placeholder="مثال: كيا ريو"></label>
         <div class="row2"><label class="fld"><span>السنة</span><input name="year" inputmode="numeric" dir="ltr" maxlength="4"></label><label class="fld"><span>اللون</span><input name="color" maxlength="20"></label></div>
@@ -207,6 +332,10 @@ export function mountAdmin({ app, db, user, logout }) {
       else if (a === 'goto') shell.show(b.dataset.t); else if (a === 'goto-rides') { A.rf = { kind: 'all', st: 'act', q: '' }; shell.show('rides'); drawRides(); } else if (a === 'goto-live') shell.show('live');
       else if (a === 'allrev') { A.allRev = !A.allRev; loadOver(); }
       else if (a === 'csv') exportCsv();
+      else if (['scale', 'saveprice', 'ctrip', 'btrip', 'cbulk', 'bbulk'].includes(a)) await priceAction(a, b);
+      else if (a === 'saveset') await saveSettings(b);
+      else if (a === 'terms') await editTerms(b.dataset.id, b.dataset.n);
+      else if (a === 'unrestrict') { if (!await confirmBox('رفع التقييد عن هذا الحساب وأجهزته؟', 'نعم', 'رجوع')) return; await rpc('admin_clear_restriction', { p_user: b.dataset.id }); toast('تم', 'ok'); loadFin(); }
       else if (a === 'achat') { const r = A.rides.find(x => x.id === +b.dataset.id); await openChat({ db, user, rideId: r.id, name: `طلب #${r.id}: ${r.customer_name || ''} ↔ ${r.provider_name || ''}`, canSend: false, role: 'customer' }); }
       else if (a === 'amap') rideMap(A.rides.find(r => r.id === +b.dataset.id));
       else if (a === 'lfly') { const t = A.live.find(x => x.id === b.dataset.id); if (t) { $('live').querySelector('#amap').scrollIntoView({ behavior: 'smooth' }); map?.flyTo([t.lat, t.lng], 16); } }

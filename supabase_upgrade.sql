@@ -339,8 +339,8 @@ begin
   if p_pickup_lat is null or p_pickup_lng is null or p_dropoff_lat is null or p_dropoff_lng is null
      or p_pickup_lat not between -90 and 90 or p_pickup_lng not between -180 and 180
      or p_dropoff_lat not between -90 and 90 or p_dropoff_lng not between -180 and 180 then raise exception 'حدد نقطتي الاستلام والتسليم على الخريطة'; end if;
-  if private.hav(p_pickup_lat, p_pickup_lng, p_dropoff_lat, p_dropoff_lng) > 60000 then raise exception 'المسافة بعيدة جداً للتوصيل'; end if;
-  if coalesce(p_vehicle,'motor') not in ('motor','car') then raise exception 'نوع التوصيل غير صحيح'; end if;
+  if private.hav(p_pickup_lat, p_pickup_lng, p_dropoff_lat, p_dropoff_lng) > (case when coalesce(p_vehicle,'motor') = 'truck' then 150000 else 60000 end) then raise exception 'المسافة بعيدة جداً للتوصيل'; end if;
+  if coalesce(p_vehicle,'motor') not in ('motor','car','truck') then raise exception 'نوع التوصيل غير صحيح'; end if;
   if coalesce(p_size,'small') not in ('small','medium','large') then raise exception 'حجم الطلب غير صحيح'; end if;
   v_notes := nullif(left(btrim(coalesce(p_notes,'')), 300), '');
   insert into public.rides(customer_id, kind, item, pickup, dropoff, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, vehicle_type, passengers, notes, options, status, accepted_by, updated_at)
@@ -353,10 +353,11 @@ begin
   select v_id, p.id, p.role from public.profiles p
   where p.role in ('driver','office') and p.status = 'active' and p.available = true and p.id <> uid
     and ((coalesce(p_vehicle,'motor') = 'motor' and p.role = 'driver' and p.vehicle_kind = 'motor')
-      or (coalesce(p_vehicle,'motor') = 'car' and p.vehicle_kind = 'car'))
+      or (coalesce(p_vehicle,'motor') = 'car' and p.vehicle_kind = 'car')
+      or (coalesce(p_vehicle,'motor') = 'truck' and p.vehicle_kind = 'truck'))
   on conflict (ride_id, recipient_id) do nothing;
   get diagnostics v_offers = row_count;
-  if v_offers = 0 then raise exception 'لا يوجد %', case when coalesce(p_vehicle,'motor') = 'motor' then 'متور متاح الآن' else 'سائق أو مكتب متاح الآن' end; end if;
+  if v_offers = 0 then raise exception 'لا يوجد %', case coalesce(p_vehicle,'motor') when 'motor' then 'متور متاح الآن' when 'truck' then 'شاحنة متاحة الآن' else 'سائق أو مكتب متاح الآن' end; end if;
   return v_id;
 end $$;
 

@@ -1,10 +1,11 @@
 import { esc, toast, money, fmtKm, fmtTime, fmtDate, ago, errMsg, hav, roleNames, toggleTheme, latin, beep, notify } from './utils.js';
 import { ic } from './icons.js';
 import { buildShell } from './shell.js';
-import { stepper, optChips, stars, rideRow, openRoute, confirmBox } from './rides.js';
+import { stepper, optChips, stars, rideRow, openRoute, confirmBox, askPin } from './rides.js';
 import { openChat, watchMessages, chatOpen, renderInbox, watchInbox } from './chat.js';
 import { starRow } from './directory.js';
 import { extrasHtml, handleExtra } from './help.js';
+import { livePos } from './device.js';
 import { startSharing, stopSharing, isSharing, onState, lastPoint, lastSent, lastReason } from './live.js';
 
 const TRACK = ['accepted', 'on_the_way', 'arrived', 'started'];
@@ -14,10 +15,10 @@ const SUPPORT = '0933712979';
 
 export function mountProvider({ app, db, user, profile, logout }) {
   const P = { ...profile }; const timers = []; const chans = []; const unsubs = [];
-  const S = { ride: null, contact: null, offers: [], mine: {}, unread: 0, pt: null, sig: '', locErr: '', today: null, seen: -1, of: 'all', rate: null }; let unwatch = null, home = null, busy = false, lastOfferIds = '';
+  const S = { ride: null, contact: null, offers: [], mine: {}, unread: 0, pt: null, sig: '', locErr: '', today: null, seen: -1, of: 'all', rate: null, rules: {} }; let unwatch = null, home = null, busy = false, lastOfferIds = '';
   const rpc = async (n, a) => { const { data, error } = await db.rpc(n, a); if (error) throw error; return data; };
-  const myRole = P.vehicle_kind === 'motor' ? 'motor' : P.role, motor = myRole === 'motor';
-  const label = P.role === 'office' ? 'مكتب' : motor ? 'متور' : 'سائق';
+  const myRole = P.role === 'driver' && (P.vehicle_kind === 'motor' || P.vehicle_kind === 'truck') ? P.vehicle_kind : P.role, motor = myRole === 'motor', truck = myRole === 'truck';
+  const label = P.role === 'office' ? 'مكتب' : motor ? 'متور' : truck ? 'شاحنة' : 'سائق';
 
   const shell = buildShell(app, {
     subtitle: `${roleNames[myRole] || label} · ${P.full_name || ''}`, start: 'requests',
@@ -32,7 +33,8 @@ export function mountProvider({ app, db, user, profile, logout }) {
     pane.addEventListener('click', onClick);
     let lastDraw = 0;
     onState(s => { if (s.pt) S.pt = s.pt; if (s.err) S.locErr = s.err; if (Date.now() - lastDraw > 3000 || s.err || s.reason) { lastDraw = Date.now(); drawCard(); } });
-    drawCard(); loadToday();
+    drawCard(); loadToday(); loadRules();
+    timers.push(setInterval(loadRules, 60000));
     timers.push(setInterval(() => { drawCard(); }, 5000));
     // أول لمسة: نبدأ مشاركة الموقع تلقائياً إن كنت متاحاً (المتصفح يشترط لمسة لطلب الإذن)
     const first = () => { if (P.available && !isSharing()) startSharing(db).then(() => { S.locErr = ''; drawCard(); }).catch(e => { S.locErr = /رفض/.test(e.message) ? 'denied' : 'needs'; drawCard(); }); };
@@ -103,8 +105,8 @@ export function mountProvider({ app, db, user, profile, logout }) {
     const el = home?.querySelector('#pmain'); if (!el) return;
     const r = S.ride; let html;
     if (r) html = activeHtml(r);
-    else if (!P.available) html = `<div class="empty-st">${ic(motor ? 'motor' : 'car', 44)}<h3>أنت غير متاح</h3><p class="muted">شغّل التوفر في الأعلى لتستقبل طلبات الزبائن القريبة.</p></div>`;
-    else if (!S.offers.length) html = `<div class="empty-st"><div class="pulse"><i></i><i></i>${ic(motor ? 'motor' : 'car', 26)}</div><h3>بانتظار الطلبات</h3><p class="muted">سيصلك إشعار فور وصول طلب جديد. أبقِ الشاشة مفتوحة.</p></div>`;
+    else if (!P.available) html = `<div class="empty-st">${ic(motor ? 'motor' : truck ? 'truck' : 'car', 44)}<h3>أنت غير متاح</h3><p class="muted">شغّل التوفر في الأعلى لتستقبل طلبات الزبائن القريبة.</p></div>`;
+    else if (!S.offers.length) html = `<div class="empty-st"><div class="pulse"><i></i><i></i>${ic(motor ? 'motor' : truck ? 'truck' : 'car', 26)}</div><h3>بانتظار الطلبات</h3><p class="muted">سيصلك إشعار فور وصول طلب جديد. أبقِ الشاشة مفتوحة.</p></div>`;
     else {
       const me = S.pt || lastPoint(), list = S.offers.filter(o => S.of === 'all' || (o.kind || 'taxi') === S.of).sort((a, b) => me ? hav(me[0], me[1], a.pickup_lat, a.pickup_lng) - hav(me[0], me[1], b.pickup_lat, b.pickup_lng) : 0);
       const n = k => S.offers.filter(o => k === 'all' || (o.kind || 'taxi') === k).length;
@@ -118,15 +120,24 @@ export function mountProvider({ app, db, user, profile, logout }) {
   }
   const offerIds = () => S.offers.map(o => o.id + ':' + (S.mine[o.id]?.price || '')).join(',');
 
+  async function loadRules() { try { S.rules = (await rpc('pricing_rules')) || {}; } catch { } }
+  // نفس معادلة الخادم (fare_for) — الخادم هو المرجع النهائي
+  function hintOf(r) {
+    const R = S.rules, n = k => parseFloat(R[k]) || 0, svc = r.kind === 'delivery' ? (r.vehicle_type === 'motor' ? 'delivery_motor' : r.vehicle_type === 'truck' ? 'delivery_truck' : 'delivery_car') : 'taxi';
+    const km = hav(r.pickup_lat, r.pickup_lng, r.dropoff_lat, r.dropoff_lng) / 1000 * (n('price_road_factor') || 1.3), step = Math.max(n('price_round') || 500, 1);
+    const mn = n(`price_${svc}_min`), mx = n(`price_${svc}_max`), base = n(`price_${svc}_base`), pk = n(`price_${svc}_per_km`);
+    let fare = base + pk * km; if (fare > 0) { fare = Math.ceil(fare / step) * step; if (mn > 0) fare = Math.max(fare, mn); if (mx > 0) fare = Math.min(fare, mx); } else fare = 0;
+    return { mode: R[`price_${svc}_mode`] === 'fixed' ? 'fixed' : 'bid', min: mn, max: mx, fare };
+  }
   function offerHtml(r) {
     const mine = S.mine[r.id], d = hav(r.pickup_lat, r.pickup_lng, r.dropoff_lat, r.dropoff_lng), me = S.pt || lastPoint();
-    const near = me ? hav(me[0], me[1], r.pickup_lat, r.pickup_lng) : null;
+    const near = me ? hav(me[0], me[1], r.pickup_lat, r.pickup_lng) : null, h = hintOf(r), fixed = h.mode === 'fixed' && h.fare > 0;
     return `<div class="offer" data-r="${r.id}"><div class="o-top"><span class="pill ${mine ? 'ok' : 'live'}">${mine ? 'أرسلت عرضاً' : r.kind === 'delivery' ? 'طلب توصيل جديد' : 'طلب جديد'}</span><small>${ago(r.created_at)}</small></div>
       <div class="o-route">${r.kind === 'delivery' ? `<div class="item">${ic('box', 16)} <b>${esc(r.item || 'طلب')}</b></div>` : ''}<div>${ic('pin', 16)} <small>${r.kind === 'delivery' ? 'استلام: ' : ''}</small><b>${esc(r.pickup)}</b></div><div>${ic('flag', 16)} <small>${r.kind === 'delivery' ? 'تسليم: ' : ''}</small><b>${esc(r.dropoff)}</b></div></div>
       <div class="chips"><span class="chip">${ic('route', 14)} ${fmtKm(d)}</span>${near != null ? `<span class="chip">${ic('target', 14)} يبعد عنك ${fmtKm(near)}</span>` : ''}${optChips(r)}${r.vehicle_type === 'comfort' ? '<span class="chip">مريحة</span>' : ''}${r.notes ? `<span class="chip">${ic('chat', 14)} ${esc(r.notes)}</span>` : ''}</div>
-      <div class="o-form"><label>سعرك (ل.س)<input type="text" inputmode="numeric" data-price value="${mine?.price || P.base_fare || ''}" placeholder="مثال: 5000" dir="ltr"></label>
+      <div class="o-form"><label>${fixed ? 'السعر (ثابت من الإدارة)' : 'سعرك (ل.س)'}<input type="text" inputmode="numeric" data-price value="${fixed ? h.fare : (mine?.price || h.fare || P.base_fare || '')}" ${fixed ? 'readonly' : ''} placeholder="مثال: 5000" dir="ltr">${!fixed && (h.min || h.max) ? `<small class="muted">المسموح: ${h.min ? money(h.min) : '—'} إلى ${h.max ? money(h.max) : '—'}</small>` : ''}</label>
       <label>الوصول (دقيقة)<select data-eta>${[2, 3, 5, 8, 10, 15, 20].map(m => `<option ${((mine?.eta_minutes) || 5) === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label></div>
-      <div class="qp">${[-1000, -500, 500, 1000].map(d => `<button type="button" data-act="pp" data-d="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}</button>`).join('')}</div>
+      ${fixed ? '' : `<div class="qp">${[-1000, -500, 500, 1000].map(d => `<button type="button" data-act="pp" data-d="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}</button>`).join('')}</div>`}
       <div class="row2"><button class="btn" data-act="quote" data-id="${r.id}">${mine ? 'تعديل العرض' : 'إرسال العرض'}</button>${mine ? `<button class="btn light" data-act="unquote" data-id="${r.id}">سحب</button>` : ''}</div></div>`;
   }
   function activeHtml(r) {
@@ -137,6 +148,7 @@ export function mountProvider({ app, db, user, profile, logout }) {
       <div class="driver"><div class="avatar-s">${esc((c.full_name || '؟').trim()[0])}</div><div class="grow"><b>${esc(c.full_name)}</b><small>${del ? 'صاحب الطلب' : r.passengers + ' ' + (r.passengers > 1 ? 'ركاب' : 'راكب')}</small></div></div>
       <div class="o-route">${del ? `<div class="item">${ic('box', 16)} <b>${esc(r.item || 'طلب')}</b></div>` : ''}<div>${ic('pin', 16)} <small>${del ? 'استلام: ' : ''}</small><b>${esc(r.pickup)}</b></div><div>${ic('flag', 16)} <small>${del ? 'تسليم: ' : ''}</small><b>${esc(r.dropoff)}</b></div></div>
       <div class="chips">${optChips(r)}${r.notes ? `<span class="chip">${ic('chat', 14)} ${esc(r.notes)}</span>` : ''}</div>
+      ${!del && r.status === 'arrived' ? `<p class="small center pin-hint">${ic('shield', 14)} اطلب من الزبون رمز البدء (4 أرقام) من شاشته</p>` : ''}
       <button class="btn full big" data-act="next" data-s="${nx[0]}">${ic(nx[2], 20)} ${nx[1]}</button>
       <div class="actions3"><a class="btn light" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${dest[0]},${dest[1]}&travelmode=driving">${ic('nav', 20)} الملاحة</a>${c.phone ? `<a class="btn light" href="tel:${esc(c.phone)}">${ic('phone', 20)} اتصال</a>` : ''}<button class="btn light rel" data-act="chat">${ic('chat', 20)} رسالة${S.unread ? `<em class="badge">${S.unread}</em>` : ''}</button></div>
       ${canCancel ? '<button class="link danger" data-act="pcancel">إلغاء الرحلة</button>' : ''}</div>`;
@@ -149,7 +161,7 @@ export function mountProvider({ app, db, user, profile, logout }) {
       else if (a === 'loc') await toggleLoc(b);
       else if (a === 'locstart') { b.disabled = true; try { await startSharing(db); S.locErr = ''; toast('بدأت مشاركة الموقع', 'ok'); } catch (x) { S.locErr = /رفض/.test(x.message) ? 'denied' : 'needs'; throw x; } finally { drawCard(); } }
       else if (a === 'of') { S.of = b.dataset.v; draw(true); }
-      else if (a === 'pp') { const i = b.closest('.offer').querySelector('[data-price]'), v = parseInt(latin(i.value).replace(/\D/g, ''), 10) || P.base_fare || 0; i.value = Math.max(500, v + +b.dataset.d); }
+      else if (a === 'pp') { const i = b.closest('.offer').querySelector('[data-price]'), v = parseInt(latin(i.value).replace(/\D/g, ''), 10) || P.base_fare || 0; const h = hintOf(S.offers.find(x => x.id === +b.closest('.offer').dataset.r) || {}); let nv = Math.max(500, v + +b.dataset.d); if (h.min) nv = Math.max(nv, h.min); if (h.max) nv = Math.min(nv, h.max); i.value = nv; }
       else if (a === 'quote') await sendQuote(b);
       else if (a === 'unquote') { await rpc('withdraw_quote', { p_ride_id: +b.dataset.id }); toast('تم سحب العرض'); await refresh(); draw(true); }
       else if (a === 'next') await nextStatus(b);
@@ -182,12 +194,18 @@ export function mountProvider({ app, db, user, profile, logout }) {
     const card = b.closest('.offer'), price = parseInt(latin(card.querySelector('[data-price]').value).replace(/\D/g, ''), 10), eta = parseInt(card.querySelector('[data-eta]').value, 10);
     if (!price || price < 500) throw new Error('أدخل سعراً صحيحاً (500 ل.س على الأقل).');
     if (!isSharing()) { await startSharing(db).catch(() => { }); }
-    await rpc('send_quote', { p_ride_id: +b.dataset.id, p_price: price, p_eta: eta });
+    const fx = await livePos(4000).catch(() => null);
+    await rpc('send_quote', { p_ride_id: +b.dataset.id, p_price: price, p_eta: eta, p_mock: !!fx?.mock });
     toast('تم إرسال عرضك. بانتظار اختيار الزبون.', 'ok'); S.sig = ''; await refresh(); draw(true);
   }
   async function nextStatus(b) {
     const s = b.dataset.s;
     if (s === 'completed' && !await confirmBox('هل وصلتَ إلى الوجهة وتريد إنهاء الرحلة؟', 'نعم، أنهِ', 'رجوع')) return;
+    if (s === 'started' && S.ride.kind !== 'delivery') {
+      const pin = await askPin(); if (!pin) return;
+      const ok = await rpc('verify_start_pin', { p_ride_id: S.ride.id, p_pin: pin });
+      if (!ok) { toast('الرمز غير صحيح. اطلبه من الزبون وأعد المحاولة.', 'err'); return; }
+    }
     b.disabled = true;
     try {
       if (!isSharing()) await startSharing(db);
@@ -202,7 +220,7 @@ export function mountProvider({ app, db, user, profile, logout }) {
   /* ---------- الإحصائيات ---------- */
   async function renderStats(pane) {
     pane.innerHTML = '<div class="page"><h2 class="ph">الإحصائيات</h2><div class="spin mid"></div></div>';
-    const { data, error } = await db.from('rides').select('*').eq('accepted_by', user.id).order('created_at', { ascending: false }).limit(500);
+    const [{ data, error }, bal] = await Promise.all([db.from('rides').select('*').eq('accepted_by', user.id).order('created_at', { ascending: false }).limit(500), rpc('provider_balance').catch(() => null)]);
     if (error) { pane.innerHTML = `<div class="page"><p class="center">${esc(errMsg(error))}</p></div>`; return; }
     const done = data.filter(r => r.status === 'completed'), sod = new Date(); sod.setHours(0, 0, 0, 0);
     const sum = a => a.reduce((s, r) => s + (r.price || 0), 0), at = r => new Date(r.completed_at || r.created_at);
@@ -212,6 +230,7 @@ export function mountProvider({ app, db, user, profile, logout }) {
     const mx = Math.max(1, ...days.map(d => d.v)), blend = (4 * 3 + rated.reduce((s, r) => s + r.rating, 0)) / (3 + rated.length);
     pane.innerHTML = `<div class="page"><h2 class="ph">الإحصائيات</h2>
       <div class="hero-card"><small>أرباح اليوم</small><b>${money(sum(today))}</b><span>${today.length} رحلة اليوم</span></div>
+      ${bal ? commissionHtml(bal) : ''}
       <div class="stats"><div><b>${week.length}</b><small>رحلات الأسبوع</small></div><div><b>${done.length}</b><small>كل الرحلات</small></div><div><b>${avg ? avg.toFixed(1) : '—'}</b><small>${rated.length} تقييم</small></div></div>
       <div class="card"><div class="row"><b>تقييمك</b><span class="rate">${starRow(blend)}<b>${blend.toFixed(1)}</b><small>${rated.length ? '(' + rated.length + ')' : 'جديد'}</small></span></div>
         ${[5, 4, 3, 2, 1].map(k => { const c = rated.filter(r => r.rating === k).length; return `<div class="hist"><small>${k} ★</small><div><i style="width:${rated.length ? c / rated.length * 100 : 0}%"></i></div><small>${c}</small></div>`; }).join('')}
@@ -221,6 +240,14 @@ export function mountProvider({ app, db, user, profile, logout }) {
       <div class="card"><div class="row"><span>إجمالي الأرباح</span><b>${money(sum(done))}</b></div><div class="row"><span>المسافة الكلية</span><b>${fmtKm(done.reduce((s, r) => s + (r.distance_m || 0), 0))}</b></div></div>
       <h3 class="sec">آخر الرحلات</h3>${data.slice(0, 20).map(r => rideRow(r)).join('') || '<p class="muted center">لا توجد رحلات بعد.</p>'}</div>`;
     pane.onclick = async e => { const b = e.target.closest('[data-ride]'); if (b) { const r = data.find(x => x.id === +b.dataset.ride); if (r.status === 'completed') await openRoute({ db, ride: r }); } };
+  }
+
+  function commissionHtml(b) {
+    const promo = +b.rate === 0, until = b.promo_until ? new Date(b.promo_until) : null, left = until ? Math.ceil((until - Date.now()) / 864e5) : 0;
+    return `<div class="card comm"><div class="row"><b>عمولة المنصة</b><span class="pill ${promo ? 'ok' : ''}">${promo ? '0% · عرض الإطلاق' : (+b.rate) + '%'}</span></div>
+      ${promo && left > 0 ? `<p class="small">عرض الإطلاق ساري ${left} يوماً إضافياً. تصلك أجرة الرحلة كاملة.</p>` : ''}
+      <div class="row"><span>عمولة هذا الشهر</span><b>${money(b.month_commission)}</b></div>
+      <div class="row"><span>تعويض الخصومات</span><b>${money(b.month_refund)}</b></div></div>`;
   }
 
   /* ---------- حسابي ---------- */

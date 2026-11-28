@@ -55,12 +55,12 @@ const PHONE_X = 'inputmode="tel" placeholder="09xxxxxxxx" required autocomplete=
 const brand = (sub = 'تكسي يبرود في جيبك') => `<div class="auth-hero"><div class="bgrid"></div><div class="appmark">${ic('car', 40)}</div><div class="auth-logo">وين؟</div><p>${sub}</p><div class="road"><i class="carrun">${ic('car', 18)}</i></div></div>`;
 
 const FORMS = {
-  login: `<h2>أهلاً بعودتك 👋</h2><p class="sub">سجّل دخولك برقم هاتفك أو بريدك الإلكتروني</p>
+  login: `<h2>أهلاً بعودتك</h2><p class="sub">سجّل دخولك برقم هاتفك أو بريدك الإلكتروني</p>
     ${field('phone', 'رقم الهاتف أو البريد', 'text', 'placeholder="09xxxxxxxx أو name@mail.com" required autocomplete="username" dir="ltr" autocapitalize="off"', 'phone')}
     ${pass('password', 'كلمة المرور', 'current-password')}
     <button class="btn full big" data-submit>دخول ${ic('arrowl', 20)}</button>
     <button type="button" class="link" data-mode="forgot">نسيت كلمة المرور؟</button>`,
-  register: `<h2>حساب جديد ✨</h2><p class="sub">دقيقة واحدة وتبدأ رحلتك</p>
+  register: `<h2>حساب جديد</h2><p class="sub">دقيقة واحدة وتبدأ رحلتك</p>
     ${field('full_name', 'الاسم الكامل', 'text', 'maxlength="100" required autocomplete="name"', 'user')}
     ${field('phone', 'رقم الهاتف', 'tel', PHONE_X, 'phone')}
     ${field('email', 'البريد الإلكتروني (اختياري)', 'email', 'maxlength="254" autocomplete="email" dir="ltr" placeholder="name@mail.com" autocapitalize="off"', 'mail')}
@@ -195,7 +195,7 @@ export function mountVerify(app, { phone, purpose = 'register', onVerified, onBa
   const mode = m => { app.querySelector('.vcard').dataset.m = m; }; // wait | sent | error
   const check = async () => { if (!alive()) return stop(); if (sent) return; try { const r = await callFunction('tg-verify', { action: 'status', phone, purpose }); if (r.sent) gotCode(); } catch { } };
   const gotCode = () => {
-    sent = true; clearInterval(poll); mode('sent'); sub.innerHTML = 'وصلك الرمز على تلغرام ✅<br>اكتب الرمز المكوّن من 6 أرقام (صالح 5 دقائق)';
+    sent = true; clearInterval(poll); mode('sent'); sub.innerHTML = 'وصلك الرمز على تلغرام<br>اكتب الرمز المكوّن من 6 أرقام (صالح 5 دقائق)';
     try { navigator.vibrate?.(80); } catch { } form.elements.code.focus();
   };
   const startCool = () => { cool = 30; rs.disabled = true; rs.textContent = 'إعادة الإرسال بعد 30 ث'; clearInterval(cdT); cdT = setInterval(() => { cool--; rs.textContent = cool > 0 ? `إعادة الإرسال بعد ${cool} ث` : 'إعادة إرسال الرمز'; rs.disabled = cool > 0; if (cool <= 0) clearInterval(cdT); }, 1000); };
@@ -215,7 +215,7 @@ export function mountVerify(app, { phone, purpose = 'register', onVerified, onBa
       const r = await callFunction('tg-verify', { action: 'start', phone, purpose });
       link = r.open || link; op.href = link;
       let opened = null; try { opened = window.open(link, '_blank'); } catch { }
-      if (r.sent) { gotCode(); sub.innerHTML = `أرسلنا الرمز إلى تلغرام على الرقم <b dir="ltr">${esc(phone)}</b> ✅<br>افتح تلغرام وانسخ الرمز ثم اكتبه هنا.`; }
+      if (r.sent) { gotCode(); sub.innerHTML = `أرسلنا الرمز إلى تلغرام على الرقم <b dir="ltr">${esc(phone)}</b><br>افتح تلغرام وانسخ الرمز ثم اكتبه هنا.`; }
       else {
         sub.innerHTML = opened ? 'نقلناك إلى تلغرام. نفّذ الخطوات ثم ارجع إلى هنا:' : 'اضغط الزر الأزرق لفتح تلغرام، ثم نفّذ الخطوات:';
         steps.innerHTML = `<ol><li>اضغط <b>Start</b> في البوت</li><li>اضغط زر <b>«📱 شارك رقمي للتحقق»</b></li><li>سيصلك الرمز فوراً، ارجع واكتبه هنا</li></ol>`;
@@ -238,7 +238,7 @@ export function mountVerify(app, { phone, purpose = 'register', onVerified, onBa
 }
 
 function mountNewPass(app, { db, phone, onDone }) {
-  app.innerHTML = `<div class="auth-wrap">${brand('كلمة مرور جديدة')}<div class="auth-card"><h2>اختر كلمة مرور جديدة</h2><p class="sub">تم التحقق من رقمك ✅</p>
+  app.innerHTML = `<div class="auth-wrap">${brand('كلمة مرور جديدة')}<div class="auth-card"><h2>اختر كلمة مرور جديدة</h2><p class="sub">تم التحقق من رقمك</p>
     <div id="auth-msg" class="auth-msg" role="alert"></div><form id="npf" novalidate>${pass('password', 'كلمة المرور الجديدة (8 أحرف على الأقل)', 'new-password', 'minlength="8"')}<button class="btn full big" data-submit>حفظ ودخول ${ic('arrowl', 20)}</button></form></div></div>`;
   const form = app.querySelector('#npf'), msg = app.querySelector('#auth-msg');
   form.querySelectorAll('[data-eye]').forEach(b => b.onclick = () => { const i = b.parentElement.querySelector('input'), h = i.type === 'password'; i.type = h ? 'text' : 'password'; b.innerHTML = ic(h ? 'eyeoff' : 'eye', 20); });
