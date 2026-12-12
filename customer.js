@@ -182,13 +182,13 @@ export function mountCustomer({ app, db, user, profile, logout }) {
   }
   function composeHtml() {
     if (S.kind === 'delivery') return deliveryHtml();
-    const d = hav(...S.pickup, ...S.dropoff);
+    const d = S.dropoff ? hav(...S.pickup, ...S.dropoff) : null;
     const opt = k => `<button type="button" class="opt ${S.opts[k] ? 'on' : ''}" data-opt="${k}">${ic(OPT_LABELS[k][0], 18)}<span>${OPT_LABELS[k][1]}</span></button>`;
     const veh = (k, n, d2) => `<button type="button" class="veh ${S.veh === k ? 'selected' : ''}" data-veh="${k}">${ic('car', 30)}<b>${n}</b><span>${d2}</span></button>`;
     return `<div class="handle"></div>
       <div class="routebox"><div>${ic('pin', 16)}<input id="ptxt" maxlength="120" value="${esc(S.ptxt)}" placeholder="وصف مكان الانطلاق"><button class="mini" data-act="repick" data-step="pickup">${ic('target', 16)}</button></div>
       <div>${ic('flag', 16)}<input id="dtxt" maxlength="120" value="${esc(S.dtxt)}" placeholder="اسم الوجهة (مثال: سوق يبرود)"><button class="mini" data-act="repick" data-step="dropoff">${ic('target', 16)}</button></div></div>
-      <p class="small center">المسافة التقريبية ${fmtKm(d)} · السعر تحدده المكاتب والسائقون وتختار الأنسب لك</p>
+      <p class="small center">${d != null ? 'المسافة التقريبية ' + fmtKm(d) + ' · ' : 'اكتب وجهتك وسيصلك السعر من المكاتب والسائقين · '}السعر تحدده المكاتب والسائقون وتختار الأنسب لك</p>
       <div class="vehicles">${veh('economy', 'اقتصادي', 'الأرخص')}${veh('comfort', 'مريح', 'سيارة أحدث')}</div>
       <div class="pax"><span>${ic('users', 18)} عدد الركاب</span><div class="stepper-n"><button data-act="pax" data-d="-1" aria-label="أقل">${ic('minus', 16)}</button><b>${S.pax}</b><button data-act="pax" data-d="1" aria-label="أكثر">${ic('plus', 16)}</button></div></div>
       <div class="opts">${['luggage', 'ac', 'child_seat', 'pets'].map(opt).join('')}</div>
@@ -260,11 +260,14 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       else if (a === 'filter') { S.filter = b.dataset.f; map?.syncCars(shownTaxis(), onTapTaxi); draw(true); }
       else if (a === 'tclose') { S.sel = null; draw(true); }
       else if (a === 'tlocate') { const t = S.dir.find(x => x.k === b.dataset.k); if (t?.lat != null) map?.flyTo([t.lat, t.lng], 17); }
-      else if (a === 'start' || a === 'recent') { S.kind = a === 'recent' ? 'taxi' : (b.dataset.kind || 'taxi'); S.pre = a === 'recent' ? recents()[+b.dataset.i] || null : null; S.dtxt = S.pre ? S.pre.t : ''; S.sel = null; navRelease(S.nav); S.nav = navPush(() => { S.nav = null; S.mode = 'idle'; clearRideMarks(); draw(true); loadTaxis(true); }); S.mode = 'pick'; S.step = 'pickup'; S.pickup = null; S.dropoff = null; map?.syncCars([]); if (S.me) map?.map.setView(S.me, 16); draw(true); }
+      else if (a === 'start' || a === 'recent') { S.kind = a === 'recent' ? 'taxi' : (b.dataset.kind || 'taxi'); S.pre = a === 'recent' ? recents()[+b.dataset.i] || null : null; S.dtxt = S.pre ? S.pre.t : ''; S.sel = null; navRelease(S.nav); S.nav = navPush(() => { S.nav = null; S.mode = 'idle'; clearRideMarks(); draw(true); loadTaxis(true); }); S.pickup = null; S.dropoff = null;
+        if (S.kind === 'taxi' && !S.pre && !S.me) { try { const f = await livePos(); if (f) S.me = [f.lat, f.lng]; } catch { } }
+        if (S.kind === 'taxi' && !S.pre && S.me) { S.pickup = [...S.me]; S.ptxt = 'موقعي الحالي'; S.mode = 'compose'; map?.syncCars([]); map?.put('a', S.pickup, 'pin', '#1a7f37'); draw(true); setTimeout(() => $('#dtxt')?.focus(), 80); return; }
+        S.mode = 'pick'; S.step = 'pickup'; map?.syncCars([]); if (S.me) map?.map.setView(S.me, 16); draw(true); }
       else if (a === 'cancelpick' || a === 'cancelcompose') { navRelease(S.nav); S.nav = null; S.mode = 'idle'; clearRideMarks(); draw(true); loadTaxis(true); }
       else if (a === 'backpick') { S.step = 'pickup'; draw(true); }
       else if (a === 'confirmpick') confirmPick();
-      else if (a === 'repick') { S.mode = 'pick'; S.step = b.dataset.step; clearRideMarks(); map?.map.setView(S.step === 'pickup' ? S.pickup : S.dropoff, 17); draw(true); }
+      else if (a === 'repick') { S.mode = 'pick'; S.step = b.dataset.step; clearRideMarks(); map?.map.setView((S.step === 'pickup' ? S.pickup : S.dropoff) || S.pickup || S.me, 17); draw(true); }
       else if (a === 'pax') { S.pax = Math.max(1, Math.min(8, S.pax + +b.dataset.d)); draw(true); }
       else if (a === 'request') await submit(b);
       else if (a === 'choose') await choose(b);
@@ -289,6 +292,7 @@ export function mountCustomer({ app, db, user, profile, logout }) {
   async function submit(btn) {
     const del = S.kind === 'delivery';
     const okPt = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 && !(p[0] === 0 && p[1] === 0);
+    if (!del && okPt(S.pickup) && !S.dropoff && S.dtxt.trim()) S.dropoff = [...S.pickup]; // وجهة مكتوبة فقط: يُرسل نص الوجهة والسائق/المكتب يحدد السعر
     const miss = [!okPt(S.pickup) && 'نقطة الانطلاق', !okPt(S.dropoff) && 'نقطة الوصول'].filter(Boolean);
     if (miss.length) { toast('حدّد ' + miss.join(' و') + ' على الخريطة أولاً (الكتابة وحدها لا تكفي).', 'err'); S.mode = 'pick'; S.step = !okPt(S.pickup) ? 'pickup' : 'dropoff'; draw(true); return; }
     if (del && S.item.trim().length < 2) { toast('اكتب ماذا تريد توصيله.', 'err'); $('#item')?.focus(); return; }
@@ -302,7 +306,7 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     const args = del ? { ...base, p_item: S.item.trim(), p_vehicle: S.dveh, p_size: S.size, ...dev } : { ...base, p_vehicle_type: S.veh, p_passengers: S.pax, p_options: Object.fromEntries(Object.entries(S.opts).filter(([, v]) => v)), ...dev, p_live_lat: fix.lat, p_live_lng: fix.lng };
     try {
       await rpc(fn, args);
-      if (!del) addRecent({ t: S.dtxt.trim(), la: S.dropoff[0], ln: S.dropoff[1] }); S.pre = null; toast('تم إرسال طلبك', 'ok'); navRelease(S.nav); S.nav = null; S.mode = 'idle'; S.opts = {}; S.notes = ''; S.pax = 1; S.item = ''; clearRideMarks(); await refresh();
+      if (!del && (S.dropoff[0] !== S.pickup[0] || S.dropoff[1] !== S.pickup[1])) addRecent({ t: S.dtxt.trim(), la: S.dropoff[0], ln: S.dropoff[1] }); S.pre = null; toast('تم إرسال طلبك', 'ok'); navRelease(S.nav); S.nav = null; S.mode = 'idle'; S.opts = {}; S.notes = ''; S.pax = 1; S.item = ''; clearRideMarks(); await refresh();
     } catch (e) { toast(errMsg(e), 'err'); btn.disabled = false; btn.textContent = label; }
   }
   async function choose(btn) {
