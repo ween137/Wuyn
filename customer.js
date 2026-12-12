@@ -58,7 +58,7 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     window.wnTab = id => shell?.show(id); window.addEventListener('wn-config', onCfg);
     unsubs.push(watchInbox(db, user.id, m => { if (!chatOpen) { beep(); notify('رسالة جديدة', (m?.body || '').startsWith('📍') ? '📍 موقع' : (m?.body || ''), 'msg'); shell?.dot('msgs', true); } }));
     db.rpc('chat_inbox').then(({ data }) => shell?.dot('msgs', (data || []).some(x => x.unread > 0)));
-    registerDevice(db).then(st => { S.guard = st; draw(true); });
+    registerDevice(db).then(st => { S.guard = st; draw(true, true); });
     refresh();
   }
 
@@ -75,7 +75,7 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     if (!map || S.ride || Date.now() - taxiAt < (force ? 2500 : 9000)) return; taxiAt = Date.now();
     const c = S.me || map.center();
     try { await fetchDir(); } catch { return; }
-    if (!S.ride) { if (S.mode === 'idle' || S.mode === 'pick') map.syncCars(shownTaxis(), onTapTaxi); if (S.mode === 'idle') draw(); }
+    if (!S.ride) { if (S.mode === 'idle' || S.mode === 'pick') map.syncCars(shownTaxis(), onTapTaxi); if (S.mode === 'idle') draw(false, true); }
   }
   const shownTaxis = () => S.taxis.filter(t => S.filter === 'all' || t.role === S.filter);
   function onTapTaxi(t) { if (S.mode !== 'idle' || S.ride) return; S.sel = S.dir.find(x => x.k === t.k) || t; draw(true); }
@@ -108,17 +108,17 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       if (r && TRACK.includes(r.status)) { await Promise.all([loadLive(), S.contact ? 0 : loadContact(r), r.kind !== 'delivery' && r.status !== 'started' ? loadPin(r) : 0]); }
       if (r?.status === 'completed' && !S.rating) { S.rating = true; draw(true); await rateSheet({ db, ride: r }); dismissed.add(r.id); S.rating = false; S.ride = null; S.mode = 'idle'; map?.line('route', null); clearRideMarks(); draw(true); loadTaxis(true); return; }
       if (r?.status === 'searching' && !S.quotes.length && Date.now() - new Date(r.created_at) > 175000) { try { await rpc('mark_no_driver', { p_ride_id: r.id }); S.ride = { ...r, status: 'no_driver' }; } catch {} }
-      draw(changed); syncMap(changed);
+      draw(changed, true); syncMap(changed);
     } catch (e) { console.error(e); } finally { busyRide = false; }
   }
   const tick = () => refresh();
-  function onCfg() { if (home && S.mode === 'idle' && !S.ride) draw(true); }
+  function onCfg() { if (home && S.mode === 'idle' && !S.ride) draw(true, true); }
   function setupRide() {
     const r = S.ride; unwatch?.(); unwatch = null;
     if (!r || !ACTIVE.includes(r.status)) return;
     chans.splice(0).forEach(c => { if (c.topic?.includes('c-rides')) chans.push(c); else db.removeChannel(c); });
     chans.push(db.channel('c-q-' + r.id).on('postgres_changes', { event: '*', schema: 'public', table: 'ride_quotes', filter: 'ride_id=eq.' + r.id }, () => tick()).subscribe());
-    if (TRACK.includes(r.status)) unwatch = watchMessages(db, r.id, user.id, () => { if (!chatOpen) { S.unread++; draw(true); } });
+    if (TRACK.includes(r.status)) unwatch = watchMessages(db, r.id, user.id, () => { if (!chatOpen) { S.unread++; draw(true, true); } });
   }
   async function loadQuotes() { try { S.quotes = (await rpc('quotes_for_ride', { p_ride_id: S.ride.id })) || []; } catch { } }
   async function loadLive() {
@@ -146,12 +146,17 @@ export function mountCustomer({ app, db, user, profile, logout }) {
   }
 
   /* ---------- الورقة السفلية ---------- */
-  function draw(force) {
+  // bg=true: إعادة رسم تلقائية (مؤقّت/بث/تحديث) — لا تُنفَّذ أثناء الكتابة أو في شاشة تجهيز الطلب كي لا يضيع التركيز وتختفي لوحة المفاتيح
+  function typing() { const a = document.activeElement; return !!(a && sheet && sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); }
+  function draw(force, bg) {
     if (!sheet) return;
+    if (bg && (S.mode === 'compose' || typing())) return;
     const html = sheetHtml();
     $('#cpin')?.classList.toggle('hidden', S.mode !== 'pick');
     if (!force && html === S.lastHtml) return; S.lastHtml = html;
-    const top = sheet.scrollTop; sheet.innerHTML = html; if (top) sheet.scrollTop = top;
+    const top = sheet.scrollTop, ae = document.activeElement, fid = ae && sheet.contains(ae) && ae.id, ss = fid ? ae.selectionStart : null, se = fid ? ae.selectionEnd : null;
+    sheet.innerHTML = html; if (top) sheet.scrollTop = top;
+    if (fid) { const n = sheet.querySelector('#' + fid); if (n) { try { n.focus({ preventScroll: true }); if (ss != null) n.setSelectionRange(ss, se); } catch { } } }
   }
   function sheetHtml() {
     const r = S.ride;
@@ -233,7 +238,8 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       <div class="driver"><div class="avatar-s">${esc((c.full_name || '؟').trim()[0] || '؟')}</div><div class="grow"><b>${esc(c.full_name)}</b><small>${esc(qi.v || '')}${qi.r ? ' · ' : ''}${qi.r ? stars(qi.r, 12) : ''}</small></div>${eta}</div>
       ${S.pin && r.kind !== 'delivery' && r.status !== 'started' ? `<div class="pin-box"><small>رمز بدء الرحلة · أعطه للسائق عند الركوب فقط</small><b dir="ltr">${esc(S.pin)}</b></div>` : ''}
       <div class="chips">${optChips(r)}${r.notes ? `<span class="chip">${ic('chat', 14)} ${esc(r.notes)}</span>` : ''}</div>
-      <div class="actions3">${c.phone ? `<a class="btn light" href="tel:${esc(c.phone)}">${ic('phone', 20)} اتصال</a>` : ''}<button class="btn light rel" data-act="chat">${ic('chat', 20)} رسالة${S.unread ? `<em class="badge">${S.unread}</em>` : ''}</button>${canCancel ? `<button class="btn light danger" data-act="cancel">${ic('close', 18)} إلغاء</button>` : ''}</div>`;
+      <div class="actions3">${c.phone ? `<a class="btn light" href="tel:${esc(c.phone)}">${ic('phone', 20)} اتصال</a>` : ''}<button class="btn light rel" data-act="chat">${ic('chat', 20)} رسالة${S.unread ? `<em class="badge">${S.unread}</em>` : ''}</button>${canCancel ? `<button class="btn light danger" data-act="cancel">${ic('close', 18)} إلغاء</button>` : ''}</div>
+      ${r.status === 'started' ? `<button class="btn full big" data-act="endride">${ic('flag', 20)} تأكيد انتهاء الرحلة</button>` : ''}`;
   }
 
   /* ---------- الأحداث ---------- */
@@ -263,6 +269,7 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       else if (a === 'request') await submit(b);
       else if (a === 'choose') await choose(b);
       else if (a === 'cancel') { if (await confirmBox('هل تريد إلغاء الطلب؟', 'نعم، ألغِ', 'لا، تابع')) { await rpc('cancel_ride', { p_ride_id: S.ride.id }); toast('تم إلغاء الطلب'); S.ride = null; S.mode = 'idle'; clearRideMarks(); await refresh(); draw(true); loadTaxis(true); } }
+      else if (a === 'endride') { if (S.ride?.status !== 'started') return toast('لا يمكن إنهاء الرحلة قبل بدئها', 'err'); if (await confirmBox('هل وصلت وانتهت الرحلة؟', 'نعم، انتهت', 'لا، تابع')) { b.disabled = true; try { await rpc('customer_end_ride', { p_ride_id: S.ride.id }); toast('تم إنهاء الرحلة', 'ok'); await refresh(); } catch (x) { b.disabled = false; throw x; } } }
       else if (a === 'retry') { await rpc('retry_ride', { p_ride_id: S.ride.id }); await refresh(); }
       else if (a === 'chat') { S.unread = 0; draw(true); await openChat({ db, user, rideId: S.ride.id, name: S.contact?.full_name || (S.ride.kind === 'delivery' ? 'المندوب' : 'السائق'), phone: S.contact?.phone || '', role: 'customer', ride: S.ride, canSend: true }); }
     } catch (x) { toast(errMsg(x), 'err'); }
@@ -281,6 +288,9 @@ export function mountCustomer({ app, db, user, profile, logout }) {
   }
   async function submit(btn) {
     const del = S.kind === 'delivery';
+    const okPt = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 && !(p[0] === 0 && p[1] === 0);
+    const miss = [!okPt(S.pickup) && 'نقطة الانطلاق', !okPt(S.dropoff) && 'نقطة الوصول'].filter(Boolean);
+    if (miss.length) { toast('حدّد ' + miss.join(' و') + ' على الخريطة أولاً (الكتابة وحدها لا تكفي).', 'err'); S.mode = 'pick'; S.step = !okPt(S.pickup) ? 'pickup' : 'dropoff'; draw(true); return; }
     if (del && S.item.trim().length < 2) { toast('اكتب ماذا تريد توصيله.', 'err'); $('#item')?.focus(); return; }
     if (!S.dtxt.trim()) { toast(del ? 'اكتب مكان التسليم.' : 'اكتب اسم الوجهة ليعرفها السائق.', 'err'); $('#dtxt')?.focus(); return; }
     btn.disabled = true; const label = btn.textContent;

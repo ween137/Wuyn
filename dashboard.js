@@ -17,7 +17,7 @@ const tel = p => p ? `<a class="tl" href="tel:${esc(p)}" dir="ltr">${esc(p)}</a>
 const roleOf = p => (p.vehicle_kind === 'motor' || p.vehicle_kind === 'truck') && p.role === 'driver' ? p.vehicle_kind : p.role;
 
 export function mountAdmin({ app, db, user, logout }) {
-  const A = { daily: [], top: [], reviews: [], custs: {}, allRev: false, stats: null, rides: [], live: [], people: [], invites: [], reqs: [], rf: { kind: 'all', st: 'all', q: '' }, pf: { role: 'all', q: '' }, rendered: {} };
+  const A = { daily: [], top: [], reviews: [], custs: {}, allRev: false, stats: null, rides: [], live: [], people: [], invites: [], reqs: [], rf: { kind: 'all', st: 'all', q: '' }, pf: { role: 'all', q: '' }, rendered: {}, dof: {}, offices: [] };
   const timers = []; let map = null, shell, alive = true;
   const rpc = async (n, a) => { const { data, error } = await db.rpc(n, a); if (error) throw error; return data; };
   const $ = (id) => shell.panes[id];
@@ -217,10 +217,43 @@ export function mountAdmin({ app, db, user, logout }) {
       <div class="kv"><div><small>خط مباشر</small><b>${fmtKm(r.direct_m)}</b></div><div><small>المسافة الفعلية</small><b>${r.distance_m ? fmtKm(r.distance_m) : '—'}</b></div><div><small>السعر</small><b>${r.price ? money(r.price) : '—'}</b></div></div>
       <div class="who"><div><small>${del ? 'صاحب الطلب' : 'الزبون'}</small><b>${esc(r.customer_name || '—')}</b>${tel(r.customer_phone)}</div>
       <div><small>${r.provider_name ? esc(roleNames[r.provider_role] || 'المنفّذ') : 'المنفّذ'}</small><b>${esc(r.provider_name || 'لم يُختر بعد')}</b>${r.vehicle ? `<small>${esc(r.vehicle)}</small>` : ''}${tel(r.provider_phone)}</div></div>
-      <div class="chips"><span class="chip">${r.offers} وصلهم الطلب</span><span class="chip">${(r.quotes || []).length} عرض</span>${wait ? `<span class="chip">قُبل بعد ${wait} د</span>` : ''}${dur ? `<span class="chip">مدة ${dur} د</span>` : ''}${!del && r.passengers > 1 ? `<span class="chip">${r.passengers} ركاب</span>` : ''}${!del && r.vehicle_type ? `<span class="chip">${r.vehicle_type === 'comfort' ? 'مريح' : 'اقتصادي'}</span>` : ''}${del ? `<span class="chip">${r.vehicle_type === 'car' ? 'بسيارة' : 'بمتور'}</span>` : ''}${optTxt.map(t => `<span class="chip">${t}</span>`).join('')}${r.cancelled_by ? `<span class="chip bad">ألغاه ${r.cancelled_by === 'customer' ? 'الزبون' : 'المنفّذ'}</span>` : ''}${r.rating ? `<span class="chip stars">${ic('star', 14)} ${r.rating}</span>` : ''}</div>
+      <div class="chips"><span class="chip">${r.offers} وصلهم الطلب</span><span class="chip">${(r.quotes || []).length} عرض</span>${wait ? `<span class="chip">قُبل بعد ${wait} د</span>` : ''}${dur ? `<span class="chip">مدة ${dur} د</span>` : ''}${!del && r.passengers > 1 ? `<span class="chip">${r.passengers} ركاب</span>` : ''}${!del && r.vehicle_type ? `<span class="chip">${r.vehicle_type === 'comfort' ? 'مريح' : 'اقتصادي'}</span>` : ''}${del ? `<span class="chip">${r.vehicle_type === 'car' ? 'بسيارة' : 'بمتور'}</span>` : ''}${optTxt.map(t => `<span class="chip">${t}</span>`).join('')}${r.cancelled_by ? `<span class="chip bad">ألغاه ${r.cancelled_by === 'customer' ? 'الزبون' : r.cancelled_by === 'admin' ? 'الإدارة' : 'المنفّذ'}</span>` : ''}${r.rating ? `<span class="chip stars">${ic('star', 14)} ${r.rating}</span>` : ''}</div>
       ${r.notes ? `<p class="note">${ic('chat', 14)} ${esc(r.notes)}</p>` : ''}${r.rating_comment ? `<p class="note">«${esc(r.rating_comment)}»</p>` : ''}
       ${quotes ? `<details class="qs"><summary>العروض المقدّمة (${r.quotes.length})</summary>${quotes}</details>` : ''}
-      <div class="row2"><button class="btn light" data-act="amap" data-id="${r.id}">${ic('route', 18)} المسار</button>${r.accepted_at ? `<button class="btn light" data-act="achat" data-id="${r.id}">${ic('chat', 18)} المحادثة</button>` : ''}</div></div>`;
+      <div class="row2"><button class="btn light" data-act="amap" data-id="${r.id}">${ic('route', 18)} المسار</button>${r.accepted_at ? `<button class="btn light" data-act="achat" data-id="${r.id}">${ic('chat', 18)} المحادثة</button>` : ''}</div>${['completed', 'cancelled'].includes(r.status) ? '' : `<button class="btn light danger full" data-act="acancel" data-id="${r.id}">إلغاء الطلب إدارياً</button>`}</div>`;
+  }
+  function modal(html) { const m = document.createElement('div'); m.className = 'modal'; document.body.appendChild(m); m.innerHTML = `<div class="modal-card">${html}</div>`; return m; }
+  async function adminCancel(id) {
+    const m = modal(`<p class="big-p">إلغاء الطلب #${id} إدارياً؟</p><p class="small">سيُلغى الطلب فوراً ويُبلَّغ الزبون والسائق. لا يمكن التراجع.</p><label class="fld"><span>سبب الإلغاء (اختياري)</span><input id="rs" maxlength="200"></label><button class="btn danger-solid full" id="y">نعم، ألغِ الطلب</button><button class="btn light full" id="n">رجوع</button>`);
+    m.querySelector('#n').onclick = () => m.remove();
+    m.querySelector('#y').onclick = async e => { e.target.disabled = true; try { await rpc('admin_cancel_ride', { p_ride_id: id, p_reason: m.querySelector('#rs').value.trim() || null }); m.remove(); toast('تم إلغاء الطلب', 'ok'); const d = await rpc('admin_rides', { p_limit: 200 }); A.rides = d || A.rides; drawRides(); } catch (x) { e.target.disabled = false; toast(errMsg(x), 'err'); } };
+  }
+  async function linkDriver(id) {
+    const x = A.people.find(p => p.id === id); if (!x || x.role !== 'driver') return toast('هذا الحساب ليس سائقاً', 'err');
+    let offs = []; try { offs = (await rpc('admin_offices') || []).filter(o => o.status === 'active'); } catch (e) { return toast(errMsg(e), 'err'); }
+    if (!offs.length) return toast('لا توجد مكاتب مفعّلة', 'err');
+    const m = modal(`<p class="big-p">ربط ${esc(x.full_name)} بمكتب</p><div class="vlist">${offs.map(o => `<button class="btn light full" data-o="${o.id}">${esc(o.full_name)}</button>`).join('')}</div><button class="btn light full" id="n">رجوع</button>`);
+    m.querySelector('#n').onclick = () => m.remove();
+    m.onclick = async e => { const b = e.target.closest('[data-o]'); if (!b) return; b.disabled = true; try { await rpc('admin_set_driver_office', { p_driver_id: id, p_office_id: b.dataset.o }); A.dof[id] = { driver_id: id, office_id: b.dataset.o, office_name: offs.find(o => o.id === b.dataset.o)?.full_name }; m.remove(); drawPeople(); toast('تم الربط', 'ok'); } catch (x) { b.disabled = false; toast(errMsg(x), 'err'); } };
+  }
+  async function changePass(id) {
+    const x = A.people.find(p => p.id === id); if (!x) return;
+    const m = modal(`<p class="big-p">تغيير كلمة مرور ${esc(x.full_name)}</p><label class="fld"><span>كلمة المرور الجديدة (8 أحرف على الأقل)</span><input id="p1" type="password" autocomplete="new-password" dir="ltr" maxlength="72"></label><label class="fld"><span>تأكيد كلمة المرور</span><input id="p2" type="password" autocomplete="new-password" dir="ltr" maxlength="72"></label><small id="pm" class="muted"></small><button class="btn full" id="y">تغيير</button><button class="btn light full" id="n">رجوع</button>`);
+    const p1 = m.querySelector('#p1'), p2 = m.querySelector('#p2'), pm = m.querySelector('#pm');
+    const strength = v => { let k = 0; if (v.length >= 8) k++; if (v.length >= 12) k++; if (/[a-z]/.test(v) && /[A-Z]/.test(v)) k++; if (/\d/.test(v)) k++; if (/[^\w]/.test(v)) k++; return ['ضعيفة جداً', 'ضعيفة', 'متوسطة', 'جيدة', 'قوية', 'قوية جداً'][k]; };
+    p1.oninput = () => { pm.textContent = p1.value ? 'القوة: ' + strength(p1.value) : ''; };
+    m.querySelector('#n').onclick = () => m.remove();
+    m.querySelector('#y').onclick = async e => {
+      if (p1.value.length < 8) return toast('كلمة المرور أقل من 8 أحرف', 'err');
+      if (p1.value !== p2.value) return toast('كلمتا المرور غير متطابقتين', 'err');
+      e.target.disabled = true;
+      try {
+        const { data: ss } = await db.auth.getSession(); const c = window.WEIN_CONFIG || {};
+        const r = await fetch(`${c.SUPABASE_URL}/functions/v1/admin-set-password`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: c.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + ss.session.access_token }, body: JSON.stringify({ user_id: id, password: p1.value }) });
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'تعذر تغيير كلمة المرور');
+        p1.value = p2.value = ''; m.remove(); toast('تم تغيير كلمة المرور', 'ok');
+      } catch (x) { e.target.disabled = false; toast(errMsg(x), 'err'); }
+    };
   }
   async function rideMap(r) {
     const ov = document.createElement('div'); ov.className = 'overlay'; document.body.appendChild(ov);
@@ -274,7 +307,9 @@ export function mountAdmin({ app, db, user, logout }) {
   async function loadPeople() {
     const { data, error } = await db.from('profiles').select('id,full_name,phone,role,status,available,vehicle_kind,area,created_at').order('created_at', { ascending: false }).limit(600);
     if (error) { $('people').querySelector('#plist').innerHTML = `<p class="center">${esc(errMsg(error))}</p>`; return; }
-    A.people = data; try { A.custs = Object.fromEntries((await rpc('admin_customers') || []).map(c => [c.id, c])); } catch { } drawPeople();
+    A.people = data; try { A.custs = Object.fromEntries((await rpc('admin_customers') || []).map(c => [c.id, c])); } catch { }
+    try { A.dof = Object.fromEntries((await rpc('admin_driver_offices') || []).map(c => [c.driver_id, c])); } catch { }
+    drawPeople();
   }
   function drawPeople() {
     const p = $('people'), f = A.pf, q = f.q.toLowerCase();
@@ -282,7 +317,9 @@ export function mountAdmin({ app, db, user, logout }) {
     p.querySelector('#pf').innerHTML = R.map(([k, l]) => `<button class="fchip ${f.role === k ? 'on' : ''}" data-act="pr" data-v="${k}">${l} <em>${k === 'all' ? A.people.length : A.people.filter(x => roleOf(x) === k).length}</em></button>`).join('');
     const rows = A.people.filter(x => (f.role === 'all' || roleOf(x) === f.role) && (!q || (x.full_name + ' ' + x.phone).toLowerCase().includes(q)));
     p.querySelector('#plist').innerHTML = rows.map(x => `<div class="acard slim"><div class="rr-top"><b>${esc(x.full_name)}</b><span class="pill ${x.status === 'active' ? 'ok' : 'bad'}">${x.status === 'active' ? 'فعّال' : x.status === 'disabled' ? 'معطّل' : 'معلّق'}</span></div>
-      <small>${esc(roleNames[roleOf(x)] || '')}${x.area ? ' · ' + esc(x.area) : ''} · منذ ${fmtDate(x.created_at)}</small>${A.custs[x.id] ? `<div class="chips"><span class="chip">${A.custs[x.id].rides} طلب</span><span class="chip">${A.custs[x.id].completed} مكتمل</span>${A.custs[x.id].cancels ? `<span class="chip bad">ألغى ${A.custs[x.id].cancels}</span>` : ''}<span class="chip">${money(A.custs[x.id].spent)}</span>${A.custs[x.id].verified ? '<span class="chip">هوية موثّقة</span>' : ''}</div>` : ''}${tel(x.phone)}
+      <small>${esc(roleNames[roleOf(x)] || '')}${x.area ? ' · ' + esc(x.area) : ''} · منذ ${fmtDate(x.created_at)}</small>${A.custs[x.id] ? `<div class="chips"><span class="chip">${A.custs[x.id].rides} طلب</span><span class="chip">${A.custs[x.id].completed} مكتمل</span>${A.custs[x.id].cancels ? `<span class="chip bad">ألغى ${A.custs[x.id].cancels}</span>` : ''}<span class="chip">${money(A.custs[x.id].spent)}</span>${A.custs[x.id].verified ? '<span class="chip">هوية موثّقة</span>' : ''}</div>` : ''}${tel(x.phone)}${x.role === 'driver' ? `<div class="chips"><span class="chip">${ic('office', 14)} ${A.dof[x.id] ? 'مكتب: ' + esc(A.dof[x.id].office_name) : 'غير مرتبط بمكتب'}</span></div>` : ''}
+      ${x.role === 'driver' ? `<button class="btn light sm" data-act="plink" data-id="${x.id}">${A.dof[x.id] ? 'تغيير المكتب' : 'ربط بمكتب'}</button>${A.dof[x.id] ? `<button class="btn light sm danger" data-act="punlink" data-id="${x.id}">فك الارتباط</button>` : ''}` : ''}
+      ${x.id !== user.id ? `<button class="btn light sm" data-act="ppass" data-id="${x.id}">تغيير كلمة المرور</button>` : ''}
       ${x.role !== 'admin' ? `<button class="btn light sm ${x.status === 'active' ? 'danger' : ''}" data-act="pstatus" data-id="${x.id}" data-s="${x.status === 'active' ? 'disabled' : 'active'}">${x.status === 'active' ? 'تعطيل الحساب' : 'تفعيل الحساب'}</button>` : ''}</div>`).join('') || '<p class="center muted">لا توجد نتائج.</p>';
   }
 
@@ -336,6 +373,10 @@ export function mountAdmin({ app, db, user, logout }) {
       else if (a === 'saveset') await saveSettings(b);
       else if (a === 'terms') await editTerms(b.dataset.id, b.dataset.n);
       else if (a === 'unrestrict') { if (!await confirmBox('رفع التقييد عن هذا الحساب وأجهزته؟', 'نعم', 'رجوع')) return; await rpc('admin_clear_restriction', { p_user: b.dataset.id }); toast('تم', 'ok'); loadFin(); }
+      else if (a === 'acancel') await adminCancel(+b.dataset.id);
+      else if (a === 'plink') await linkDriver(b.dataset.id);
+      else if (a === 'punlink') { const x = A.people.find(p => p.id === b.dataset.id); if (!await confirmBox(`فك ارتباط ${x.full_name} بالمكتب؟`, 'نعم', 'رجوع')) return; await rpc('admin_set_driver_office', { p_driver_id: x.id, p_office_id: null }); delete A.dof[x.id]; drawPeople(); toast('تم فك الارتباط', 'ok'); }
+      else if (a === 'ppass') await changePass(b.dataset.id);
       else if (a === 'achat') { const r = A.rides.find(x => x.id === +b.dataset.id); await openChat({ db, user, rideId: r.id, name: `طلب #${r.id}: ${r.customer_name || ''} ↔ ${r.provider_name || ''}`, canSend: false, role: 'customer' }); }
       else if (a === 'amap') rideMap(A.rides.find(r => r.id === +b.dataset.id));
       else if (a === 'lfly') { const t = A.live.find(x => x.id === b.dataset.id); if (t) { $('live').querySelector('#amap').scrollIntoView({ behavior: 'smooth' }); map?.flyTo([t.lat, t.lng], 16); } }
