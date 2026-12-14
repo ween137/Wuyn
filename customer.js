@@ -186,8 +186,8 @@ export function mountCustomer({ app, db, user, profile, logout }) {
     const opt = k => `<button type="button" class="opt ${S.opts[k] ? 'on' : ''}" data-opt="${k}">${ic(OPT_LABELS[k][0], 18)}<span>${OPT_LABELS[k][1]}</span></button>`;
     const veh = (k, n, d2) => `<button type="button" class="veh ${S.veh === k ? 'selected' : ''}" data-veh="${k}">${ic('car', 30)}<b>${n}</b><span>${d2}</span></button>`;
     return `<div class="handle"></div>
-      <div class="routebox"><div>${ic('pin', 16)}<input id="ptxt" maxlength="120" value="${esc(S.ptxt)}" placeholder="وصف مكان الانطلاق"><button class="mini" data-act="repick" data-step="pickup">${ic('target', 16)}</button></div>
-      <div>${ic('flag', 16)}<input id="dtxt" maxlength="120" value="${esc(S.dtxt)}" placeholder="اسم الوجهة (مثال: سوق يبرود)"><button class="mini" data-act="repick" data-step="dropoff">${ic('target', 16)}</button></div></div>
+      <div class="routebox"><div>${ic('pin', 16)}<input id="ptxt" maxlength="120" value="${esc(S.ptxt)}" placeholder="اكتب موقعك (مثال: يبرود، حي القاعدية)"></div>
+      <div>${ic('flag', 16)}<input id="dtxt" maxlength="120" value="${esc(S.dtxt)}" placeholder="اسم الوجهة (مثال: سوق يبرود)"></div></div>
       <p class="small center">${d != null ? 'المسافة التقريبية ' + fmtKm(d) + ' · ' : 'اكتب وجهتك وسيصلك السعر من المكاتب والسائقين · '}السعر تحدده المكاتب والسائقون وتختار الأنسب لك</p>
       <div class="vehicles">${veh('economy', 'اقتصادي', 'الأرخص')}${veh('comfort', 'مريح', 'سيارة أحدث')}</div>
       <div class="pax"><span>${ic('users', 18)} عدد الركاب</span><div class="stepper-n"><button data-act="pax" data-d="-1" aria-label="أقل">${ic('minus', 16)}</button><b>${S.pax}</b><button data-act="pax" data-d="1" aria-label="أكثر">${ic('plus', 16)}</button></div></div>
@@ -197,14 +197,14 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       <button class="btn full big" data-act="request">اطلب الآن</button><button class="link" data-act="cancelcompose">رجوع</button>`;
   }
   function deliveryHtml() {
-    const d = hav(...S.pickup, ...S.dropoff);
+    const d = S.dropoff ? hav(...S.pickup, ...S.dropoff) : null;
     const veh = (k, n, d2, i) => `<button type="button" class="veh ${S.dveh === k ? 'selected' : ''}" data-dveh="${k}">${ic(i, 30)}<b>${n}</b><span>${d2}</span></button>`;
     const sz = (k, n) => `<button type="button" class="fchip ${S.size === k ? 'on' : ''}" data-size="${k}">${n}</button>`;
     return `<div class="handle"></div><h3 class="ph2">${ic('box', 20)} توصيل طلب</h3>
       <input id="item" class="notes" maxlength="150" placeholder="ماذا تريد توصيله؟ (مثال: أكياس خضار، دواء، مفاتيح)" value="${esc(S.item)}">
-      <div class="routebox"><div>${ic('pin', 16)}<input id="ptxt" maxlength="120" value="${esc(S.ptxt)}" placeholder="مكان الاستلام (محل، عنوان)"><button class="mini" data-act="repick" data-step="pickup">${ic('target', 16)}</button></div>
-      <div>${ic('flag', 16)}<input id="dtxt" maxlength="120" value="${esc(S.dtxt)}" placeholder="مكان التسليم واسم المستلم"><button class="mini" data-act="repick" data-step="dropoff">${ic('target', 16)}</button></div></div>
-      <p class="small center">المسافة التقريبية ${fmtKm(d)} · السعر يحدده المزوّدون وتختار الأنسب</p>
+      <div class="routebox"><div>${ic('pin', 16)}<input id="ptxt" maxlength="120" value="${esc(S.ptxt)}" placeholder="اكتب مكان الاستلام (محل، عنوان)"></div>
+      <div>${ic('flag', 16)}<input id="dtxt" maxlength="120" value="${esc(S.dtxt)}" placeholder="مكان التسليم واسم المستلم"></div></div>
+      <p class="small center">${d != null ? 'المسافة التقريبية ' + fmtKm(d) + ' · ' : ''}السعر يحدده المزوّدون وتختار الأنسب</p>
       <div class="vehicles v3">${veh('motor', 'متور', 'الأسرع والأرخص', 'motor')}${veh('car', 'سيارة', 'للأحجام الكبيرة', 'car')}${veh('truck', 'شاحنة', 'أثاث وبضائع ثقيلة', 'truck')}</div>
       <div class="filt">${sz('small', 'حجم صغير')}${sz('medium', 'متوسط')}${sz('large', 'كبير')}</div>
       <input id="notes" class="notes" maxlength="300" placeholder="ملاحظات (رقم المستلم، الدفع عند التسليم…)" value="${esc(S.notes)}">
@@ -261,8 +261,8 @@ export function mountCustomer({ app, db, user, profile, logout }) {
       else if (a === 'tclose') { S.sel = null; draw(true); }
       else if (a === 'tlocate') { const t = S.dir.find(x => x.k === b.dataset.k); if (t?.lat != null) map?.flyTo([t.lat, t.lng], 17); }
       else if (a === 'start' || a === 'recent') { S.kind = a === 'recent' ? 'taxi' : (b.dataset.kind || 'taxi'); S.pre = a === 'recent' ? recents()[+b.dataset.i] || null : null; S.dtxt = S.pre ? S.pre.t : ''; S.sel = null; navRelease(S.nav); S.nav = navPush(() => { S.nav = null; S.mode = 'idle'; clearRideMarks(); draw(true); loadTaxis(true); }); S.pickup = null; S.dropoff = null;
-        if (S.kind === 'taxi' && !S.pre && !S.me) { try { const f = await livePos(); if (f) S.me = [f.lat, f.lng]; } catch { } }
-        if (S.kind === 'taxi' && !S.pre && S.me) { S.pickup = [...S.me]; S.ptxt = 'موقعي الحالي'; S.mode = 'compose'; map?.syncCars([]); map?.put('a', S.pickup, 'pin', '#1a7f37'); draw(true); setTimeout(() => $('#dtxt')?.focus(), 80); return; }
+        if (!S.pre && !S.me) { try { const f = await livePos(); if (f) S.me = [f.lat, f.lng]; } catch { } }
+        if (!S.pre && S.me) { S.pickup = [...S.me]; S.ptxt = ''; S.mode = 'compose'; map?.syncCars([]); map?.put('a', S.pickup, 'pin', '#1a7f37'); draw(true); setTimeout(() => $('#dtxt')?.focus(), 80); return; }
         S.mode = 'pick'; S.step = 'pickup'; map?.syncCars([]); if (S.me) map?.map.setView(S.me, 16); draw(true); }
       else if (a === 'cancelpick' || a === 'cancelcompose') { navRelease(S.nav); S.nav = null; S.mode = 'idle'; clearRideMarks(); draw(true); loadTaxis(true); }
       else if (a === 'backpick') { S.step = 'pickup'; draw(true); }
@@ -292,13 +292,13 @@ export function mountCustomer({ app, db, user, profile, logout }) {
   async function submit(btn) {
     const del = S.kind === 'delivery';
     const okPt = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 && !(p[0] === 0 && p[1] === 0);
-    if (!del && okPt(S.pickup) && !S.dropoff && S.dtxt.trim()) S.dropoff = [...S.pickup]; // وجهة مكتوبة فقط: يُرسل نص الوجهة والسائق/المكتب يحدد السعر
+    if (okPt(S.pickup) && !S.dropoff && S.dtxt.trim()) S.dropoff = [...S.pickup]; // وجهة مكتوبة فقط: يُرسل نص الوجهة والسائق/المكتب يحدد السعر
     const miss = [!okPt(S.pickup) && 'نقطة الانطلاق', !okPt(S.dropoff) && 'نقطة الوصول'].filter(Boolean);
-    if (miss.length) { toast('حدّد ' + miss.join(' و') + ' على الخريطة أولاً (الكتابة وحدها لا تكفي).', 'err'); S.mode = 'pick'; S.step = !okPt(S.pickup) ? 'pickup' : 'dropoff'; draw(true); return; }
+    if (miss.length) { if (!okPt(S.pickup)) { toast('تعذّر تحديد موقعك، فعّل الـGPS وأعد المحاولة.', 'err'); return; } toast('اكتب وجهتك.', 'err'); $('#dtxt')?.focus(); return; }
     if (del && S.item.trim().length < 2) { toast('اكتب ماذا تريد توصيله.', 'err'); $('#item')?.focus(); return; }
     if (!S.dtxt.trim()) { toast(del ? 'اكتب مكان التسليم.' : 'اكتب اسم الوجهة ليعرفها السائق.', 'err'); $('#dtxt')?.focus(); return; }
     btn.disabled = true; const label = btn.textContent;
-    const base = { p_pickup: S.ptxt.trim() || 'نقطة على الخريطة', p_dropoff: S.dtxt.trim(), p_pickup_lat: S.pickup[0], p_pickup_lng: S.pickup[1], p_dropoff_lat: S.dropoff[0], p_dropoff_lng: S.dropoff[1], p_notes: S.notes.trim() || null };
+    const base = { p_pickup: S.ptxt.trim() || 'موقعي الحالي', p_dropoff: S.dtxt.trim(), p_pickup_lat: S.pickup[0], p_pickup_lng: S.pickup[1], p_dropoff_lat: S.dropoff[0], p_dropoff_lng: S.dropoff[1], p_notes: S.notes.trim() || null };
     const fn = del ? 'request_delivery' : 'request_ride';
     const fix = await livePos();
     if (!del && !fix) { toast('فعّل الموقع (GPS) وأذن له لنتأكد أنك قرب نقطة الانطلاق.', 'err'); btn.disabled = false; btn.textContent = label; return; }
