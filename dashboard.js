@@ -224,9 +224,25 @@ export function mountAdmin({ app, db, user, logout }) {
   }
   function modal(html) { const m = document.createElement('div'); m.className = 'modal'; document.body.appendChild(m); m.innerHTML = `<div class="modal-card">${html}</div>`; return m; }
   async function adminCancel(id) {
-    const m = modal(`<p class="big-p">إلغاء الطلب #${id} إدارياً؟</p><p class="small">سيُلغى الطلب فوراً ويُبلَّغ الزبون والسائق. لا يمكن التراجع.</p><label class="fld"><span>سبب الإلغاء (اختياري)</span><input id="rs" maxlength="200"></label><button class="btn danger-solid full" id="y">نعم، ألغِ الطلب</button><button class="btn light full" id="n">رجوع</button>`);
+    const m = modal(`<p class="big-p">إلغاء الطلب #${id} إدارياً؟</p><p class="small">سيُلغى الطلب فوراً ويُبلَّغ الزبون والسائق. لا يمكن التراجع.</p><label class="fld"><span>سبب الإلغاء (اختياري)</span><input id="rs" maxlength="200"></label><label class="small" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="nt" checked> أرسل رسالة تنبيه للزبون والسائق بالإلغاء</label><button class="btn danger-solid full" id="y">نعم، ألغِ الطلب</button><button class="btn light full" id="n">رجوع</button>`);
     m.querySelector('#n').onclick = () => m.remove();
-    m.querySelector('#y').onclick = async e => { e.target.disabled = true; try { await rpc('admin_cancel_ride', { p_ride_id: id, p_reason: m.querySelector('#rs').value.trim() || null }); m.remove(); toast('تم إلغاء الطلب', 'ok'); const d = await rpc('admin_rides', { p_limit: 200 }); A.rides = d || A.rides; drawRides(); } catch (x) { e.target.disabled = false; toast(errMsg(x), 'err'); } };
+    m.querySelector('#y').onclick = async e => { e.target.disabled = true; try { await rpc('admin_cancel_ride', { p_ride_id: id, p_reason: m.querySelector('#rs').value.trim() || null, p_notify: m.querySelector('#nt').checked }); m.remove(); toast('تم إلغاء الطلب', 'ok'); const d = await rpc('admin_rides', { p_limit: 200 }); A.rides = d || A.rides; drawRides(); } catch (x) { e.target.disabled = false; toast(errMsg(x), 'err'); } };
+  }
+  async function sendMsg(id) {
+    const x = id ? A.people.find(p => p.id === id) : null;
+    const m = modal(`<p class="big-p">${x ? 'رسالة إلى ' + esc(x.full_name) : 'رسالة جماعية'}</p>
+      ${x ? '' : '<label class="fld"><span>إلى</span><select id="mr"><option value="all">كل المستخدمين الفعّالين</option><option value="customer">الزبائن</option><option value="driver">السائقون والمتورات</option><option value="office">المكاتب</option></select></label>'}
+      <label class="fld"><span>النوع</span><select id="ml"><option value="info">📢 رسالة</option><option value="warn" selected>⚠️ تنبيه</option><option value="alert">🚫 تحذير</option></select></label>
+      <label class="fld"><span>نص الرسالة (حتى 500 حرف)</span><textarea id="mb" rows="4" maxlength="500" style="width:100%"></textarea></label>
+      <button class="btn full" id="y">إرسال</button><button class="btn light full" id="n">رجوع</button>`);
+    m.querySelector('#n').onclick = () => m.remove();
+    m.querySelector('#y').onclick = async e => {
+      const body = m.querySelector('#mb').value.trim(); if (!body) return toast('اكتب الرسالة', 'err');
+      const role = x ? null : m.querySelector('#mr').value;
+      if (!x && !await confirmBox('ستصل الرسالة إلى عدد كبير من المستخدمين. متأكد؟', 'نعم، أرسل', 'رجوع')) return;
+      e.target.disabled = true;
+      try { const n = await rpc('admin_send_message', { p_user: x ? x.id : null, p_role: role, p_body: body, p_level: m.querySelector('#ml').value }); m.remove(); toast(`تم الإرسال (${n})`, 'ok'); } catch (z) { e.target.disabled = false; toast(errMsg(z), 'err'); }
+    };
   }
   async function linkDriver(id) {
     const x = A.people.find(p => p.id === id); if (!x || x.role !== 'driver') return toast('هذا الحساب ليس سائقاً', 'err');
@@ -301,7 +317,7 @@ export function mountAdmin({ app, db, user, logout }) {
 
   /* ---------- الحسابات ---------- */
   function showPeople(pane, first) {
-    if (first) pane.innerHTML = `<div class="page"><h2 class="ph">الحسابات</h2><input class="notes" id="pq" placeholder="ابحث بالاسم أو الرقم"><div class="filt" id="pf"></div><div id="plist"><div class="spin mid"></div></div></div>`;
+    if (first) pane.innerHTML = `<div class="page"><h2 class="ph">الحسابات</h2><button class="btn light full" data-act="pbroadcast" style="margin-bottom:8px">📣 رسالة جماعية (للجميع / فئة)</button><input class="notes" id="pq" placeholder="ابحث بالاسم أو الرقم"><div class="filt" id="pf"></div><div id="plist"><div class="spin mid"></div></div></div>`;
     loadPeople();
   }
   async function loadPeople() {
@@ -319,6 +335,7 @@ export function mountAdmin({ app, db, user, logout }) {
     p.querySelector('#plist').innerHTML = rows.map(x => `<div class="acard slim"><div class="rr-top"><b>${esc(x.full_name)}</b><span class="pill ${x.status === 'active' ? 'ok' : 'bad'}">${x.status === 'active' ? 'فعّال' : x.status === 'disabled' ? 'معطّل' : 'معلّق'}</span></div>
       <small>${esc(roleNames[roleOf(x)] || '')}${x.area ? ' · ' + esc(x.area) : ''} · منذ ${fmtDate(x.created_at)}</small>${A.custs[x.id] ? `<div class="chips"><span class="chip">${A.custs[x.id].rides} طلب</span><span class="chip">${A.custs[x.id].completed} مكتمل</span>${A.custs[x.id].cancels ? `<span class="chip bad">ألغى ${A.custs[x.id].cancels}</span>` : ''}<span class="chip">${money(A.custs[x.id].spent)}</span>${A.custs[x.id].verified ? '<span class="chip">هوية موثّقة</span>' : ''}</div>` : ''}${tel(x.phone)}${x.role === 'driver' ? `<div class="chips"><span class="chip">${ic('office', 14)} ${A.dof[x.id] ? 'مكتب: ' + esc(A.dof[x.id].office_name) : 'غير مرتبط بمكتب'}</span></div>` : ''}
       ${x.role === 'driver' ? `<button class="btn light sm" data-act="plink" data-id="${x.id}">${A.dof[x.id] ? 'تغيير المكتب' : 'ربط بمكتب'}</button>${A.dof[x.id] ? `<button class="btn light sm danger" data-act="punlink" data-id="${x.id}">فك الارتباط</button>` : ''}` : ''}
+       ${x.role !== 'admin' ? `<button class="btn light sm" data-act="pmsg" data-id="${x.id}">✉️ إرسال رسالة</button>` : ''}
       ${x.id !== user.id ? `<button class="btn light sm" data-act="ppass" data-id="${x.id}">تغيير كلمة المرور</button>` : ''}
       ${x.role !== 'admin' ? `<button class="btn light sm ${x.status === 'active' ? 'danger' : ''}" data-act="pstatus" data-id="${x.id}" data-s="${x.status === 'active' ? 'disabled' : 'active'}">${x.status === 'active' ? 'تعطيل الحساب' : 'تفعيل الحساب'}</button>` : ''}</div>`).join('') || '<p class="center muted">لا توجد نتائج.</p>';
   }
@@ -377,6 +394,8 @@ export function mountAdmin({ app, db, user, logout }) {
       else if (a === 'plink') await linkDriver(b.dataset.id);
       else if (a === 'punlink') { const x = A.people.find(p => p.id === b.dataset.id); if (!await confirmBox(`فك ارتباط ${x.full_name} بالمكتب؟`, 'نعم', 'رجوع')) return; await rpc('admin_set_driver_office', { p_driver_id: x.id, p_office_id: null }); delete A.dof[x.id]; drawPeople(); toast('تم فك الارتباط', 'ok'); }
       else if (a === 'ppass') await changePass(b.dataset.id);
+      else if (a === 'pmsg') await sendMsg(b.dataset.id);
+      else if (a === 'pbroadcast') await sendMsg(null);
       else if (a === 'achat') { const r = A.rides.find(x => x.id === +b.dataset.id); await openChat({ db, user, rideId: r.id, name: `طلب #${r.id}: ${r.customer_name || ''} ↔ ${r.provider_name || ''}`, canSend: false, role: 'customer' }); }
       else if (a === 'amap') rideMap(A.rides.find(r => r.id === +b.dataset.id));
       else if (a === 'lfly') { const t = A.live.find(x => x.id === b.dataset.id); if (t) { $('live').querySelector('#amap').scrollIntoView({ behavior: 'smooth' }); map?.flyTo([t.lat, t.lng], 16); } }

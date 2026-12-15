@@ -14,6 +14,7 @@ import { haltLocal } from './live.js';
 import { ensureSupabase, loadFont } from './loader.js';
 import { mountGuest } from './guest.js';
 import { initNav } from './nav.js';
+import './notice.js';
 
 window.__booted = true; try { sessionStorage.removeItem('g-tried'); } catch { }
 const app = document.querySelector('#app');
